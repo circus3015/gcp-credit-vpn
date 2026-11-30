@@ -1,0 +1,189 @@
+# Clash / Mihomo >= 1.19 (Clash Verge Rev / FlClash / Mihomo Party)
+# Placeholders replaced during deployment:
+#   __NODE_NAME__  e.g. GCP-台湾-Reality / GCP-美西-Reality
+#   __STATIC_IP__  VM static IPv4
+#   __UUID__       VLESS UUID
+#   __SERVERNAME__ Reality target SNI
+#   __PUBLIC_KEY__ Reality x25519 public key
+#   __SHORT_ID__   Reality shortId (quoted as string to preserve leading zeros / hex 'e')
+
+mixed-port: 7890
+allow-lan: false
+mode: rule
+ipv6: false
+log-level: info
+
+# MetaCubeX geodata via a Mainland-China-accessible jsDelivr mirror.
+# Clients such as Clash Verge Rev ship with bundled geodata; others fetch it directly on first start.
+geodata-mode: true
+geo-auto-update: true
+geo-update-interval: 24
+geox-url:
+  geoip: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.dat"
+  geosite: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geosite.dat"
+  mmdb: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/country.mmdb"
+
+dns:
+  enable: true
+  ipv6: false
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  respect-rules: true
+  # Encrypted IP DoH bootstrap so doh.pub resolves even on corporate/campus Wi-Fi blocking UDP 53,
+  # while keeping plain UDP as a fallback (TLS cert verification protects doh.pub).
+  default-nameserver:
+    - https://223.5.5.5/dns-query
+    - https://223.6.6.6/dns-query
+    - 119.29.29.29
+  proxy-server-nameserver:
+    - https://223.5.5.5/dns-query
+    - https://doh.pub/dns-query
+  direct-nameserver:
+    - https://223.5.5.5/dns-query
+    - https://doh.pub/dns-query
+  nameserver:
+    - https://223.5.5.5/dns-query
+    - https://doh.pub/dns-query
+  # Dual-vendor CN DoH (AliDNS IP + DNSPod official domain) avoids UDP 53 dependency and single-vendor
+  # rate limiting; private/captive-portal domains use local OS DNS; overseas domains resolve via Proxy DoH.
+  nameserver-policy:
+    "geosite:private":
+      - system
+    "captive.apple.com":
+      - system
+    "+.msftconnecttest.com":
+      - system
+    "+.msftncsi.com":
+      - system
+    "connectivitycheck.gstatic.com":
+      - system
+    "detectportal.firefox.com":
+      - system
+    "geosite:cn,apple-cn,microsoft@cn,google-cn,steam@cn,category-games@cn,category-game-platforms-download":
+      - https://223.5.5.5/dns-query
+      - https://doh.pub/dns-query
+    "geosite:geolocation-!cn":
+      - https://1.1.1.1/dns-query#Proxy
+      - https://8.8.8.8/dns-query#Proxy
+  fallback:
+    - https://1.1.1.1/dns-query#Proxy
+    - https://8.8.8.8/dns-query#Proxy
+  fallback-filter:
+    geoip: true
+    geoip-code: CN
+    ipcidr:
+      - 240.0.0.0/4
+      - 0.0.0.0/32
+  fake-ip-filter:
+    - "+.lan"
+    - "+.local"
+    - "+.msftconnecttest.com"
+    - "+.msftncsi.com"
+    - "captive.apple.com"
+    - "connectivitycheck.gstatic.com"
+    - "detectportal.firefox.com"
+    - "+.stun.*.*"
+    - "+.stun.*.*.*"
+    - "time.*.com"
+    - "ntp.*.com"
+    - "geosite:private"
+    - "geosite:cn"
+
+proxies:
+  - name: "__NODE_NAME__"
+    type: vless
+    server: __STATIC_IP__
+    port: 443
+    uuid: __UUID__
+    network: tcp
+    tls: true
+    udp: true
+    flow: xtls-rprx-vision
+    servername: __SERVERNAME__
+    reality-opts:
+      public-key: __PUBLIC_KEY__
+      short-id: "__SHORT_ID__"
+      support-x25519mlkem768: true
+    client-fingerprint: chrome
+
+proxy-groups:
+  - name: "Proxy"
+    type: select
+    proxies:
+      - "__NODE_NAME__"
+      - DIRECT
+
+rules:
+  # 1. Always bypass proxy for the GCP VM and domestic DoH endpoints (independent of geoip.dat)
+  - IP-CIDR,__STATIC_IP__/32,DIRECT,no-resolve
+  - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve
+  - IP-CIDR,223.6.6.6/32,DIRECT,no-resolve
+  - DOMAIN,doh.pub,DIRECT
+
+  # 2. Captive portal & OS connectivity probes -> DIRECT so hotel/campus login pages still trigger
+  - DOMAIN,captive.apple.com,DIRECT
+  - DOMAIN,connectivitycheck.gstatic.com,DIRECT
+  - DOMAIN,detectportal.firefox.com,DIRECT
+  - DOMAIN-SUFFIX,msftconnecttest.com,DIRECT
+  - DOMAIN-SUFFIX,msftncsi.com,DIRECT
+
+  # 3. Best-effort DIRECT rules for P2P / BT / domestic cloud-drive downloaders to protect quota
+  - PROCESS-NAME,qbittorrent,DIRECT
+  - PROCESS-NAME,qbittorrent.exe,DIRECT
+  - PROCESS-NAME,Transmission,DIRECT
+  - PROCESS-NAME,transmission-daemon,DIRECT
+  - PROCESS-NAME,aria2c,DIRECT
+  - PROCESS-NAME,aria2c.exe,DIRECT
+  - PROCESS-NAME,Motrix,DIRECT
+  - PROCESS-NAME,Thunder,DIRECT
+  - PROCESS-NAME,Thunder.exe,DIRECT
+  - PROCESS-NAME,BaiduNetdisk,DIRECT
+  - PROCESS-NAME,BaiduNetdisk_mac,DIRECT
+  - PROCESS-NAME,aDrive,DIRECT
+  - PROCESS-NAME,aDrive.exe,DIRECT
+  - DST-PORT,6881-6889,DIRECT
+
+  # 4. Block common ads and trackers to save bandwidth (comment out if any domestic app breaks)
+  - GEOSITE,category-ads-all,REJECT
+
+  # 5. Domestic sites, private networks, CN CDNs, OS updates, video & cloud drives -> DIRECT
+  - GEOSITE,private,DIRECT
+  - GEOSITE,cn,DIRECT
+  - GEOSITE,apple-cn,DIRECT
+  - GEOSITE,microsoft@cn,DIRECT
+  - GEOSITE,google-cn,DIRECT
+  - GEOSITE,steam@cn,DIRECT
+  - GEOSITE,category-games@cn,DIRECT
+  - GEOSITE,category-game-platforms-download,DIRECT
+
+  # Safety-net DIRECT rules for high-bandwidth CN video, cloud drives, OS & game CDNs
+  - DOMAIN-SUFFIX,bilivideo.com,DIRECT
+  - DOMAIN-SUFFIX,hdslb.com,DIRECT
+  - DOMAIN-SUFFIX,iqiyi.com,DIRECT
+  - DOMAIN-SUFFIX,v.qq.com,DIRECT
+  - DOMAIN-SUFFIX,youku.com,DIRECT
+  - DOMAIN-SUFFIX,douyinvod.com,DIRECT
+  - DOMAIN-SUFFIX,baidupcs.com,DIRECT
+  - DOMAIN-SUFFIX,aliyundrive.com,DIRECT
+  - DOMAIN-SUFFIX,alipan.com,DIRECT
+  - DOMAIN-SUFFIX,quark.cn,DIRECT
+  - DOMAIN-SUFFIX,swcdn.apple.com,DIRECT
+  - DOMAIN-SUFFIX,dl.delivery.mp.microsoft.com,DIRECT
+  - DOMAIN-SUFFIX,windowsupdate.com,DIRECT
+  - DOMAIN-SUFFIX,steamcontent.com,DIRECT
+  - DOMAIN-SUFFIX,dl.playstation.net,DIRECT
+
+  # LAN (built-in) and PRIVATE (GeoIP DB) ranges
+  - GEOIP,LAN,DIRECT,no-resolve
+  - GEOIP,PRIVATE,DIRECT,no-resolve
+
+  # 6. Reject QUIC (UDP 443) for proxied traffic so browsers fall back to TCP/HTTP2
+  #    (avoids QUIC-over-TCP-tunnel head-of-line blocking & cuts e2-micro CPU/egress waste).
+  - AND,((GEOSITE,geolocation-!cn),(NETWORK,UDP),(DST-PORT,443)),REJECT
+  - GEOSITE,geolocation-!cn,Proxy
+
+  # 7. Unknown domains: send CN IPs DIRECT first to save egress, then Proxy the rest
+  #    (keeps newly launched overseas sites working out of the box without manual lists).
+  - GEOIP,CN,DIRECT
+  - AND,((NETWORK,UDP),(DST-PORT,443)),REJECT
+  - MATCH,Proxy

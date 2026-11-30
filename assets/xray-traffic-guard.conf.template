@@ -1,0 +1,12 @@
+# /etc/xray-traffic-guard/config.env
+# Edit LIMIT_GIB or RATE_LIMIT_MBPS here and run:
+#   sudo /usr/local/sbin/xray-traffic-guard.py --status
+# Never sed-edit /usr/local/sbin/xray-traffic-guard.py directly.
+
+IFACE=__IFACE__
+GCS_BUCKET=__GCS_BUCKET__
+LIMIT_GIB=__LIMIT_GIB__
+RATE_LIMIT_MBPS=__RATE_LIMIT_MBPS__
+GCS_SYNC_INTERVAL_SEC=300
+STATE_FILE=/var/lib/xray-traffic-guard/state.json
+LOCK_FILE=/run/xray-traffic-guard.lock
