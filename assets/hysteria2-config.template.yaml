@@ -1,0 +1,41 @@
+# Optional single-UDP-port Hysteria 2 server config (primary node only)
+# Render port, auth password, obfs password, and conservative bandwidth cap via Python during deployment.
+
+listen: :__HY2_PORT__
+
+tls:
+  cert: /etc/hysteria/cert.pem
+  key: /etc/hysteria/key.pem
+
+auth:
+  type: password
+  password: __HY2_PASSWORD__
+
+obfs:
+  type: salamander
+  salamander:
+    password: __HY2_OBFS_PASSWORD__
+
+bandwidth:
+  up: __HY2_MAX_MBPS__ mbps
+  down: __HY2_MAX_MBPS__ mbps
+
+# Keep default congestion control first on 0.25-vCPU e2-micro; do not force aggressive Brutal.
+ignoreClientBandwidth: true
+
+acl:
+  inline:
+    - reject(127.0.0.0/8)
+    - reject(10.0.0.0/8)
+    - reject(100.64.0.0/10)
+    - reject(172.16.0.0/12)
+    - reject(192.168.0.0/16)
+    - reject(169.254.0.0/16)
+    - reject(::1/128)
+    - reject(fc00::/7)
+    - reject(fe80::/10)
+    - reject(metadata)
+    - reject(metadata.google.internal)
+    - reject(suffix:google.internal)
+    - reject(suffix:internal)
+    - direct(all)

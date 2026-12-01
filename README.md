@@ -2,26 +2,25 @@
 
 中文 | [English](./README.en.md)
 
-将 Google Cloud 赠金（Google One / Google AI Pro / Ultra 每月赠金，或 `$300` 免费试用金）自动化部署为自用 VLESS + Reality 代理节点，配合四层防超额保护，最大限度降低超出赠金扣卡的风险。
+把 Google Cloud 赠金（Google AI Pro / Ultra 每月赠金，或 `$300` 试用金）一键变成自用 VLESS + Reality 节点。**不用买域名**，主打抗干扰、防误扣卡、安全隔离。
 
-## 主要功能
+## 设计亮点
 
-- 自动检测本机环境（macOS / Linux / Windows PowerShell、Git Bash、WSL）与本地代理并安装 `gcloud` CLI，新建独立隔离的 GCP 项目（支持中断续跑与彻底销毁），部署 Debian 12 + 固定版本 Xray（VLESS + Reality）。
-- 默认支持高性价比 Standard 网络（每月每结算账号共享 200 GiB 免费出站）与低抖动 Premium 选项，配合强化国内分流规则（国内站点、视频、网盘、系统/游戏更新直连，双厂商加密国内 DoH 适配封禁 UDP 53 的办公/校园网），最大限度节省流量。
-- 四层防超额保护：L1 VM `tc` 限速 + 每 60 秒 `disable --now` & `nftables` 硬熔断（跨月自动恢复）；L2 净实付超额 Pub/Sub 自动解绑结算；L3 赠金到期前自动解绑；L4 Artifact Registry 自动清理 + Cloud Run 单实例限制 + 请求日志排除。
-- 一次交付 Mihomo ≥ 1.19（Clash Verge Rev / FlClash / Mihomo Party）HTTPS 订阅链接（带实时流量进度条）、离线备份 YAML，以及原生 `vless://` 链接。
+- **防封与抗干扰**：部署前按你当前网络实测香港 / 东京 / 台湾 / 新加坡延迟选最快节点，先验通再转静态 IP 避开“出厂脏 IP”，动态验收 Reality 目标域名；`$40+` 档默认亚太主力 + 美西免费区自动容灾（主节点挂了新连接自动切过去），主节点还可选开单端口 Hysteria 2 改善晚高峰丢包，日常支持一键换 IP 维修。
+- **不超赠金（防扣卡）**：默认走 Standard 网络白嫖每月 `200 GiB` 免费出站，部署前先算账准入，算不过来直接降级或拒绝；配套四层熔断（VM 开机门禁 + 60 秒网卡硬停、精准预算超额自动解绑、到期前自动解绑、关闭 GCS 软删除与日志瘦身）。
+- **云端安全隔离**：新建独立 GCP 项目，不碰你原有资源；全程无静态私钥，公开订阅和私有账单解绑拆成两个最小权限服务；禁用公网 SSH（仅走 IAP）、开启 Shielded VM 与自动安全更新，并在代理层严格封死私网、GCP 元数据（防 SSRF）与 BT 流量。
+- **开箱即用**：交付 Mihomo 原生 `proxy-providers` 订阅（兼容 Clash Verge Rev / FlClash / Mihomo Party）和离线备份 YAML，国内站点、视频、网盘与系统更新自动直连。
 
 ## 使用方法
 
-将 `gcp-credit-vpn` 目录放入 Agent 的 skills 目录，输入 `/gcp-credit-vpn`（或 `$gcp-credit-vpn`）显式调用。
+把 `gcp-credit-vpn` 放进 Agent 的 skills 目录，输入 `/gcp-credit-vpn`（或 `$gcp-credit-vpn`）调用即可。
 
-流程：`领赠金并确认方案 → 终端运行 gcloud auth login → AI 自动部署（约 10 分钟）→ 导入订阅链接`
+流程：`核对赠金 → gcloud auth login → 确认方案 → 自动部署与实测（约 10 分钟）→ 导入订阅`
 
-## 风险提示
+## 注意事项
 
-- 四层防护旨在最大限度降低超额扣费风险，但**无法做出零自付的绝对保证**：GCP 账单统计存在数小时至 24 小时延迟，部分地区税费（如 VAT）、试用账号手动升级付费、或同结算账号下其他项目消耗均可能影响抵扣。
-- L2/L3 触发**自动解绑结算账号**后，Google Cloud 可能会停止甚至不可逆地删除该项目内的 VM 与静态 IP 等资源。
-- 停用时请删除独立项目并清理对应预算，避免静态 IP 与磁盘持续计费。请自行遵守 Google Cloud 服务条款并承担相关风险。
+- 只有**未升级的 `$300` 试用账号**在 GCP 平台层面保证绝对不扣卡；付费账号上的月赠金受账单延迟与税费影响，四层防护会把超额风险压到极低，但无法做出 100% 绝对零自付承诺。
+- 自动解绑结算后，GCP 可能停止或不可逆删除该项目内的资源；不用时请删掉独立项目和对应的两条预算，避免静态 IP 与磁盘继续计费。
 
 ## License
 

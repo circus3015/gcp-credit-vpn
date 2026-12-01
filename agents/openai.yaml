@@ -1,7 +1,7 @@
 interface:
   display_name: "gcp-credit-vpn"
-  short_description: "Turn Google Cloud credits into a four-layer billing-guarded VLESS+Reality VPN with Mihomo subscription"
-  default_prompt: "Use $gcp-credit-vpn to set up a cost-guarded Google Cloud VLESS+Reality VPN with four-layer billing safeguards and a Mihomo subscription URL."
+  short_description: "Turn Google Cloud credits into a resilient, cost-guarded VLESS+Reality VPN with dual-region failover and four-layer billing safeguards"
+  default_prompt: "Use $gcp-credit-vpn to set up a cost-guarded, resilient Google Cloud VLESS+Reality VPN with strict anti-overcharge safeguards and Mihomo proxy-providers delivery."
 
 policy:
   allow_implicit_invocation: false

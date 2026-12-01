@@ -1,11 +1,5 @@
-# Clash / Mihomo >= 1.19 (Clash Verge Rev / FlClash / Mihomo Party)
-# Placeholders replaced during deployment:
-#   __NODE_NAME__  e.g. GCP-台湾-Reality / GCP-美西-Reality
-#   __STATIC_IP__  VM static IPv4
-#   __UUID__       VLESS UUID
-#   __SERVERNAME__ Reality target SNI
-#   __PUBLIC_KEY__ Reality x25519 public key
-#   __SHORT_ID__   Reality shortId (quoted as string to preserve leading zeros / hex 'e')
+# Mihomo >= 1.19 base profile (verified per core version on Clash Verge Rev / FlClash / Mihomo Party)
+# Rendered by assets/render_clash.py into both remote (proxy-providers) and offline (embedded proxies) profiles.
 
 mixed-port: 7890
 allow-lan: false
@@ -89,33 +83,33 @@ dns:
     - "geosite:private"
     - "geosite:cn"
 
-proxies:
-  - name: "__NODE_NAME__"
-    type: vless
-    server: __STATIC_IP__
-    port: 443
-    uuid: __UUID__
-    network: tcp
-    tls: true
-    udp: true
-    flow: xtls-rprx-vision
-    servername: __SERVERNAME__
-    reality-opts:
-      public-key: __PUBLIC_KEY__
-      short-id: "__SHORT_ID__"
-      support-x25519mlkem768: true
-    client-fingerprint: chrome
+__PROVIDERS_OR_PROXIES_BLOCK__
 
 proxy-groups:
   - name: "Proxy"
     type: select
     proxies:
-      - "__NODE_NAME__"
-      - DIRECT
+      - "Auto-Failover"
+      - "Manual-Select"
+      - REJECT
+
+  - name: "Auto-Failover"
+    type: fallback
+    url: "https://www.gstatic.com/generate_204"
+    interval: 60
+    timeout: 3000
+    expected-status: 204
+    lazy: true
+__AUTO_FAILOVER_SOURCE__
+
+  - name: "Manual-Select"
+    type: select
+__MANUAL_SELECT_SOURCE__
 
 rules:
-  # 1. Always bypass proxy for the GCP VM and domestic DoH endpoints (independent of geoip.dat)
-  - IP-CIDR,__STATIC_IP__/32,DIRECT,no-resolve
+  # 1. Always bypass proxy for GCP VMs, subscription host, and domestic DoH endpoints
+__VM_BYPASS_RULES__
+  - DOMAIN,__SUB_HOST__,DIRECT
   - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve
   - IP-CIDR,223.6.6.6/32,DIRECT,no-resolve
   - DOMAIN,doh.pub,DIRECT

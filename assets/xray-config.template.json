@@ -61,15 +61,21 @@
         "type": "field",
         "ip": [
           "geoip:private",
-          "169.254.169.254/32"
+          "100.64.0.0/10",
+          "169.254.0.0/16",
+          "::1/128",
+          "fc00::/7",
+          "fe80::/10"
         ],
         "outboundTag": "block"
       },
       {
         "type": "field",
         "domain": [
+          "full:metadata",
           "full:metadata.google.internal",
-          "domain:google.internal"
+          "domain:google.internal",
+          "domain:internal"
         ],
         "outboundTag": "block"
       },

@@ -1,0 +1,16 @@
+[Unit]
+Description=VPN Traffic Guard Boot Gate (verify tc, state, and expiry before proxy starts)
+After=network-online.target
+Wants=network-online.target
+Before=xray.service hysteria-server.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/local/sbin/xray-traffic-guard.py --boot-gate
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

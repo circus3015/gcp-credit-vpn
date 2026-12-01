@@ -1,8 +1,8 @@
 [Unit]
-Description=Run Xray Traffic Guard every 60 seconds
+Description=Run VPN Traffic Guard every 60 seconds
 
 [Timer]
-OnBootSec=20s
+OnBootSec=60s
 OnUnitActiveSec=60s
 AccuracySec=5s
 Unit=xray-traffic-guard.service

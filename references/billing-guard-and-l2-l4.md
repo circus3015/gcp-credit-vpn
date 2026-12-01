@@ -1,53 +1,60 @@
-# L2 / L3 / L4 Anti-Overcharge Setup & Pricing Reference
+# L2 / L3 / L4 Anti-Overcharge Setup, Split-Privilege Cloud Run & Pricing Reference
 
-This reference holds the exact `gcloud` commands and policy templates for the L2 (net-spend billing unlink), L3 (credit expiration auto-unlink), and L4 (配套资源卫生) layers referenced from `SKILL.md`. All commands pass `--project="$PROJ_ID"` explicitly without modifying global `gcloud` defaults.
+This reference holds the exact `gcloud` commands, IAM bindings, cost-admission rules, and policy templates referenced from `SKILL.md`. All commands pass `--project="$PROJ_ID"` explicitly without modifying global `gcloud` defaults.
 
 ---
 
-## 1. Network Tier Pricing & Billing Currency Verification
+## 1. Cost Admission, Pricing & Billing Currency Verification
 
-Before creating the static IP and VM:
-1. Check the official VPC Network Pricing page (`https://cloud.google.com/vpc/network-pricing`) to confirm:
-   - **Standard Tier free egress allowance**: whether the **200 GiB/month** free internet egress is counted **per billing account (across all regions)** (current GCP rule) or per region. If other projects on the same billing account use Standard Tier egress, lower `LIMIT_GIB` accordingly.
-   - **Standard Tier overage rate**: `~$0.085 / GiB` (first 10 TiB for both `us-west1` and `asia-east1`).
-   - **Premium Tier to Mainland China**: `~$0.23 / GiB` (first 1 TiB; North America 1 GiB Always Free excludes China).
-2. Read the billing account's currency (budget amounts **must** match the billing account currency, otherwise `gcloud billing budgets create` fails):
+Before provisioning any VM or static IP:
+1. Verify current rates on `https://cloud.google.com/vpc/network-pricing` and `https://cloud.google.com/products/compute/pricing/general-purpose`:
+   - **Standard Tier free egress**: **200 GiB/month** shared **per billing account across all regions** (`~$0.085/GiB` overage up to 10 TiB in `asia-east2`, `asia-northeast1`, `asia-east1`, `asia-southeast1`, and `us-west1`).
+   - **Always Free `e2-micro` + 30 GB `pd-standard`**: **1 instance-month total across eligible US regions** (`us-west1`, `us-central1`, `us-east1`), shared per billing account.
+   - **In-use External IPv4**: `$0.005/hour` (~`$3.72` per 31-day month). **Unattached static IPv4**: `$0.01/hour` — always delete unattached reservations promptly.
+   - **31-day baseline fixed estimate (VM + IPv4, before disk/egress/ancillary SKUs)**:
+     - Single `us-west1` (Always Free available): `~$3.72` (if Always Free is already taken: `~$9.95` -> **do not deploy on `$10/mo`**).
+     - Dual-region Standard (Asia primary + `us-west1` Always Free backup): `asia-east1` TW `~$14.66`, `asia-northeast1` JP `~$15.43`, `asia-east2` HK `~$16.16` (add `~$0.40–$0.80` for non-free disk, and `~$6.23` if `us-west1` Always Free is already consumed by another project).
+2. Read the billing account's currency (budget amounts **must** match the billing account currency):
    ```bash
    CURRENCY=$(gcloud billing accounts describe "$BILLING_ACCOUNT_ID" --format="value(currencyCode)")
    CURRENCY=${CURRENCY:-USD}
    ```
-   Convert the USD budget thresholds (e.g., `1` USD net guard and `8`/`36`/`55`/`90` USD gross budget) to integer amounts in `${CURRENCY}` (e.g., `1USD`, `8HKD`, `150JPY`).
+3. Check sibling projects and worst-case overshoot:
+   - Under a 60-second L1 sampling window, `50 / 150 / 200 Mbps` `tc` limits can overshoot by up to `~0.35 / 1.05 / 1.40 GiB` per VM before cutoff.
+   - For dual-region VMs, pre-split `LIMIT_GIB` so `fixed_cost + worst_case_egress(primary + backup + overshoot) + ancillary_buffer <= GROSS_BUDGET`. When sibling projects exist and free allowance cannot be guaranteed, assume **0 free VM** and **0 free egress** (e.g., on `$40/mo`, tighten to `80 GiB` primary + `20 GiB` backup ≈ `$34.50 < $36`, or downgrade to single VM).
 
 ---
 
-## 2. Cloud Run Runtime & OIDC Invoker Service Accounts (Least Privilege)
+## 2. Split-Privilege Service Accounts (Strict Separation)
 
-Create two separate SAs with minimal scopes:
-1. `vpn-sub-reader` (Cloud Run runtime SA): reads GCS bucket + has project-scoped `roles/billing.projectManager` (`resourcemanager.projects.deleteBillingAssignment`), which allows direct idempotent `PUT /v1/projects/{project}/billingInfo {"billingAccountName": ""}` to unlink billing on `$PROJ_ID` with **zero** billing-account-level permissions.
-2. `vpn-guard-invoker` (OIDC caller SA): used exclusively by Pub/Sub push and Cloud Scheduler to call `/_internal/*`.
+Never combine public subscription serving with billing-unlink permissions in the same service or service account:
+1. `vpn-sub-reader` (runtime SA for public `vpn-sub`): **ONLY** `roles/storage.objectViewer` on `gs://$BUCKET`. Zero billing permissions, zero Compute permissions.
+2. `vpn-guard-sa` (runtime SA for private `vpn-guard`): **ONLY** project-scoped `roles/billing.projectManager` (`resourcemanager.projects.deleteBillingAssignment`). Zero GCS permissions, zero `SUB_TOKEN`.
+3. `vpn-guard-invoker` (OIDC caller SA): used exclusively by Pub/Sub push and Cloud Scheduler to invoke private `vpn-guard` (`roles/run.invoker` on `vpn-guard` only).
 
 ```bash
 gcloud iam service-accounts create vpn-sub-reader --project="$PROJ_ID" \
-  --display-name="VPN Subscription & Billing Guard" --quiet
+  --display-name="VPN Subscription Read-Only" --quiet
+gcloud iam service-accounts create vpn-guard-sa --project="$PROJ_ID" \
+  --display-name="VPN Private Billing Guard Runtime" --quiet
 gcloud iam service-accounts create vpn-guard-invoker --project="$PROJ_ID" \
   --display-name="VPN Guard OIDC Invoker" --quiet
 
-# Read-only access to the subscription bucket
+# 1. Read-only bucket access for public vpn-sub
 gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" \
   --member="serviceAccount:vpn-sub-reader@${PROJ_ID}.iam.gserviceaccount.com" \
   --role="roles/storage.objectViewer" \
   --quiet
 
-# Project-scoped ONLY: allows resourcemanager.projects.deleteBillingAssignment (direct PUT unlink)
-# without granting billing-account-level permissions.
+# 2. Project-scoped billing unlink ONLY for private vpn-guard
 gcloud projects add-iam-policy-binding "$PROJ_ID" \
-  --member="serviceAccount:vpn-sub-reader@${PROJ_ID}.iam.gserviceaccount.com" \
+  --member="serviceAccount:vpn-guard-sa@${PROJ_ID}.iam.gserviceaccount.com" \
   --role="roles/billing.projectManager" \
   --condition=None \
   --quiet
 ```
 
-### Cloud Build SA note (`--source` deployment on newer projects)
+### Cloud Build SA & Default Compute SA Hardening
 If `gcloud run deploy --source` fails with a Cloud Build / Artifact Registry permission error on a newly created project, grant `roles/run.builder` to the default Compute Engine SA:
 ```bash
 PROJ_NUM=$(gcloud projects describe "$PROJ_ID" --format='value(projectNumber)')
@@ -57,36 +64,40 @@ gcloud projects add-iam-policy-binding "$PROJ_ID" \
   --condition=None \
   --quiet
 ```
+Because new GCP projects automatically assign broad `roles/editor` to `${PROJ_NUM}-compute@developer.gserviceaccount.com`, remove that legacy `roles/editor` binding after both Cloud Run services are deployed (our VMs attach `vpn-node-writer`, never the default Compute SA; `roles/run.builder` alone is sufficient for future source rebuilds):
+```bash
+gcloud projects remove-iam-policy-binding "$PROJ_ID" \
+  --member="serviceAccount:${PROJ_NUM}-compute@developer.gserviceaccount.com" \
+  --role="roles/editor" \
+  --quiet || true
+```
 
 ---
 
-## 3. Deploy Cloud Run Without Leaking `SUB_TOKEN` to Shell History
+## 3. Deploy Public Read-Only `vpn-sub` (No Shell-History Token Leaks)
 
-Generate the temporary env-vars YAML file via Python (works identically on macOS, Linux, and Windows PowerShell; restrict permissions with `0600` on POSIX or `icacls` on Windows) and delete it immediately after deployment:
+Write the temporary `0600` YAML file via Python (UTF-8, LF), pass via `--env-vars-file`, and delete immediately after deploy:
 
 ```yaml
-# Temporary env-vars.yaml written by Python (UTF-8, LF), passed via --env-vars-file
+# Temporary sub-env.yaml written by Python
 SUB_TOKEN: "<64-hex-token>"
 GCS_BUCKET: "<BUCKET>"
 PROFILE_FILE: "<PROFILE_FILE>"
-DOWNLOAD_FILENAME: "<DOWNLOAD_FILENAME>"
-LIMIT_GIB: "<LIMIT_GIB>"
-GCP_PROJECT_ID: "<PROJ_ID>"
-GUARD_INVOKER_SA: "vpn-guard-invoker@<PROJ_ID>.iam.gserviceaccount.com"
-NET_BUDGET_NAME: "vpn-net-spend-guard"
-GROSS_KILL_THRESHOLD: "1.0"
-CREDIT_EXPIRE_DATE: "<YYYY-MM-DD-or-empty>"
-EXPIRY_BUFFER_DAYS: "2"
+PROVIDERS_FILE: "providers.yaml"
+DOWNLOAD_FILENAME: "<PROFILE_FILE>"
+LIMIT_GIB: "<TOTAL_LIMIT_GIB>"
+STATE_OBJECTS: "<state-primary.json,state-backup.json OR state.json>"
+CACHE_TTL_SEC: "60"
 ```
 
 ```bash
 # Gen1 supports --memory=128Mi; if switching to Gen2, set --memory=512Mi.
 gcloud run deploy vpn-sub \
   --project="$PROJ_ID" \
-  --region="$REGION" \
+  --region="$PRIMARY_REGION" \
   --source="<path-to-assets/cloudrun-sub>" \
   --service-account="vpn-sub-reader@${PROJ_ID}.iam.gserviceaccount.com" \
-  --env-vars-file="$ENV_FILE" \
+  --env-vars-file="$SUB_ENV_FILE" \
   --execution-environment=gen1 \
   --allow-unauthenticated \
   --min-instances=0 \
@@ -94,31 +105,22 @@ gcloud run deploy vpn-sub \
   --memory=128Mi \
   --cpu=1 \
   --quiet
-# Immediately delete $ENV_FILE via Python Path.unlink()
+# Immediately delete $SUB_ENV_FILE via Python Path.unlink()
 
-SERVICE_URL=$(gcloud run services describe vpn-sub \
-  --project="$PROJ_ID" --region="$REGION" --format='value(status.url)')
-
-# Bind GUARD_AUDIENCE to the deployed Cloud Run URL so OIDC verification enforces exact aud match
-gcloud run services update vpn-sub \
-  --project="$PROJ_ID" --region="$REGION" \
-  --update-env-vars="GUARD_AUDIENCE=${SERVICE_URL}" \
-  --quiet
+SUB_URL=$(gcloud run services describe vpn-sub \
+  --project="$PROJ_ID" --region="$PRIMARY_REGION" --format='value(status.url)')
 ```
 
 ---
 
-## 4. L2: Net-Spend Budget + Pub/Sub Push -> Auto-Unlink Billing
+## 4. L2 Budgets + Private `vpn-guard` (`--no-allow-unauthenticated`)
 
-> **Why both budgets?**
-> - **Net-spend budget (`include-all-credits`, `1` USD-eq. in `${CURRENCY}`)**: fires and unlinks billing when out-of-pocket net spend reaches the small threshold (e.g. credit expired, exhausted, SKU ineligible, or drained by another project), while avoiding false positives from a `$0.01` credit-posting lag or stale prior-month notifications.
-> - **Gross-spend budget (`exclude-all-credits`, tier amount in `${CURRENCY}`)**: warns by email at `50%` / `80%` / `95%` / `100%` of the credit budget and also unlinks at `100%`.
-> - **Remember**: GCP billing notifications have a **several-hour to 24-hour delay**, so L2 is a backstop paired with L1 (`tc` + 60s hard cap). Unlinking billing stops services and may irreversibly delete project resources.
+Create the Pub/Sub topic and both budgets **first** so their exact `NET_BUDGET_ID` and `GROSS_BUDGET_ID` are passed into `vpn-guard` (avoiding fragile display-name matching):
 
 ```bash
 PROJ_NUM=$(gcloud projects describe "$PROJ_ID" --format='value(projectNumber)')
 
-# 1. Create Pub/Sub topic and allow Pub/Sub service agent to mint OIDC tokens for vpn-guard-invoker
+# 1. Create Pub/Sub topic and grant token-creator permission to Pub/Sub service agent
 gcloud pubsub topics create vpn-billing-alerts --project="$PROJ_ID" --quiet
 
 gcloud iam service-accounts add-iam-policy-binding \
@@ -129,17 +131,7 @@ gcloud iam service-accounts add-iam-policy-binding \
   --condition=None \
   --quiet
 
-# 2. Push subscription -> Cloud Run private OIDC-verified route (60s ack deadline covers cold start + tokeninfo + PUT)
-gcloud pubsub subscriptions create vpn-billing-guard-sub \
-  --project="$PROJ_ID" \
-  --topic=vpn-billing-alerts \
-  --ack-deadline=60 \
-  --push-endpoint="${SERVICE_URL}/_internal/billing-guard" \
-  --push-auth-service-account="vpn-guard-invoker@${PROJ_ID}.iam.gserviceaccount.com" \
-  --push-auth-token-audience="${SERVICE_URL}" \
-  --quiet
-
-# 3. Net-spend budget (include-all-credits, e.g. NET_BUDGET="1USD") -> Pub/Sub
+# 2. Net-spend budget (include-all-credits, e.g. NET_BUDGET="1USD") -> Pub/Sub
 NET_BUDGET_ID=$(gcloud billing budgets create \
   --billing-account="$BILLING_ACCOUNT_ID" \
   --display-name="vpn-net-spend-guard" \
@@ -151,7 +143,7 @@ NET_BUDGET_ID=$(gcloud billing budgets create \
   --format="value(name.basename())" \
   --quiet)
 
-# 4. Gross-spend budget (exclude-all-credits, e.g. GROSS_BUDGET="36USD")
+# 3. Gross-spend budget (exclude-all-credits, e.g. GROSS_BUDGET="36USD")
 GROSS_BUDGET_ID=$(gcloud billing budgets create \
   --billing-account="$BILLING_ACCOUNT_ID" \
   --display-name="vpn-gross-budget-${GROSS_BUDGET}" \
@@ -167,22 +159,76 @@ GROSS_BUDGET_ID=$(gcloud billing budgets create \
   --quiet)
 ```
 
-*(Never write `"$36"` inside double quotes in bash — always use `36USD` or the billing account's currency code. Record `NET_BUDGET_ID` and `GROSS_BUDGET_ID` in `deploy-state.json` so teardown cleans them up.)*
+*(Record `NET_BUDGET_ID` and `GROSS_BUDGET_ID` in `deploy-state.json` immediately so teardown always removes them.)*
+
+Write `guard-env.yaml` via Python (deleted immediately after deploy):
+```yaml
+GCP_PROJECT_ID: "<PROJ_ID>"
+GUARD_INVOKER_SA: "vpn-guard-invoker@<PROJ_ID>.iam.gserviceaccount.com"
+EXPECTED_BILLING_ACCOUNT_ID: "<BILLING_ACCOUNT_ID>"
+NET_BUDGET_ID: "<NET_BUDGET_ID>"
+GROSS_BUDGET_ID: "<GROSS_BUDGET_ID>"
+GROSS_KILL_THRESHOLD: "1.0"
+REQUIRE_COST_INTERVAL: "true"
+CREDIT_EXPIRE_DATE: "<YYYY-MM-DD-or-empty>"
+EXPIRY_BUFFER_DAYS: "2"
+```
+
+Deploy **private** `vpn-guard` (`--no-allow-unauthenticated`), bind `roles/run.invoker` exclusively to `vpn-guard-invoker`, set `GUARD_AUDIENCE`, and create the Pub/Sub OIDC push subscription:
+```bash
+gcloud run deploy vpn-guard \
+  --project="$PROJ_ID" \
+  --region="$PRIMARY_REGION" \
+  --source="<path-to-assets/cloudrun-guard>" \
+  --service-account="vpn-guard-sa@${PROJ_ID}.iam.gserviceaccount.com" \
+  --env-vars-file="$GUARD_ENV_FILE" \
+  --execution-environment=gen1 \
+  --no-allow-unauthenticated \
+  --min-instances=0 \
+  --max-instances=1 \
+  --memory=128Mi \
+  --cpu=1 \
+  --quiet
+# Immediately delete $GUARD_ENV_FILE
+
+GUARD_URL=$(gcloud run services describe vpn-guard \
+  --project="$PROJ_ID" --region="$PRIMARY_REGION" --format='value(status.url)')
+
+gcloud run services update vpn-guard \
+  --project="$PROJ_ID" --region="$PRIMARY_REGION" \
+  --update-env-vars="GUARD_AUDIENCE=${GUARD_URL}" \
+  --quiet
+
+gcloud run services add-iam-policy-binding vpn-guard \
+  --project="$PROJ_ID" --region="$PRIMARY_REGION" \
+  --member="serviceAccount:vpn-guard-invoker@${PROJ_ID}.iam.gserviceaccount.com" \
+  --role="roles/run.invoker" \
+  --quiet
+
+gcloud pubsub subscriptions create vpn-billing-guard-sub \
+  --project="$PROJ_ID" \
+  --topic=vpn-billing-alerts \
+  --ack-deadline=60 \
+  --push-endpoint="${GUARD_URL}/_internal/billing-guard" \
+  --push-auth-service-account="vpn-guard-invoker@${PROJ_ID}.iam.gserviceaccount.com" \
+  --push-auth-token-audience="${GUARD_URL}" \
+  --quiet
+```
 
 ### Positive L2 OIDC End-to-End Self-Test (Safe No-Op)
-Verify the full Pub/Sub -> OIDC -> Cloud Run chain without triggering unlink (use `--flags-file` JSON via Python so quotes in `--message` are never stripped by Windows `cmd.exe`/PowerShell):
+Publish one harmless `costAmount: 0.0` message carrying `billingAccountId`, `budgetId`, and current `costIntervalStart` via `--flags-file` JSON:
 ```json
-// Temporary pubsub-test-flags.json
 {
-  "--message": "{\"budgetDisplayName\":\"vpn-net-spend-guard\",\"costAmount\":0.0,\"budgetAmount\":1.0}"
+  "--attribute": "billingAccountId=<BILLING_ACCOUNT_ID>,budgetId=<NET_BUDGET_ID>",
+  "--message": "{\"budgetDisplayName\":\"vpn-net-spend-guard\",\"costAmount\":0.0,\"budgetAmount\":1.0,\"costIntervalStart\":\"<YYYY-MM-01T08:00:00Z>\"}"
 }
 ```
 ```bash
 gcloud pubsub topics publish vpn-billing-alerts --project="$PROJ_ID" \
   --flags-file="$PUBSUB_FLAGS_FILE" --quiet
-# Wait ~6s, then check Cloud Run stderr logs for "billing-guard noop"
+# Wait ~6s, then verify "billing-guard noop" in vpn-guard logs:
 gcloud logging read \
-  'resource.type="cloud_run_revision" AND resource.labels.service_name="vpn-sub" AND textPayload:"billing-guard noop"' \
+  'resource.type="cloud_run_revision" AND resource.labels.service_name="vpn-guard" AND textPayload:"billing-guard noop"' \
   --project="$PROJ_ID" --limit=3 --format="value(timestamp,textPayload)"
 ```
 
@@ -190,43 +236,33 @@ gcloud logging read \
 
 ## 5. L3: Credit Expiration Daily Check (Cloud Scheduler)
 
-Configure whenever the user has a known expiration date (mandatory for `$300` 90-day trial credits; recommended for fixed-term promotional credits). Validate `CREDIT_EXPIRE_DATE` as ISO `YYYY-MM-DD` before creating the job.
-
-> **Free-tier check**: Cloud Scheduler gives **3 free jobs per billing account** (`$0.10/job/mo` beyond 3). Before creating, check whether other projects on this billing account already use Scheduler jobs.
+Configure whenever the user has a known expiration date (mandatory for `$300` 90-day trial credits; recommended for fixed-term promotional credits). Cloud Scheduler provides **3 free jobs per billing account** (`$0.10/job/mo` beyond 3); check sibling usage first.
 
 ```bash
-# Run daily at 01:00 US Pacific Time; unlinks billing 2 days before CREDIT_EXPIRE_DATE
 gcloud scheduler jobs create http vpn-credit-expiry-check \
   --project="$PROJ_ID" \
-  --location="$REGION" \
+  --location="$PRIMARY_REGION" \
   --schedule="0 1 * * *" \
   --time-zone="America/Los_Angeles" \
-  --uri="${SERVICE_URL}/_internal/expiry-check" \
+  --uri="${GUARD_URL}/_internal/expiry-check" \
   --http-method=POST \
   --oidc-service-account-email="vpn-guard-invoker@${PROJ_ID}.iam.gserviceaccount.com" \
-  --oidc-token-audience="${SERVICE_URL}" \
+  --oidc-token-audience="${GUARD_URL}" \
   --quiet
 
 # Positive OIDC test (only when CREDIT_EXPIRE_DATE is >2 days away -> expect HTTP 200 noop)
 gcloud scheduler jobs run vpn-credit-expiry-check \
-  --project="$PROJ_ID" --location="$REGION" --quiet
+  --project="$PROJ_ID" --location="$PRIMARY_REGION" --quiet
 ```
 
-To update the expiration date later (e.g., after claiming new credits):
-```bash
-gcloud run services update vpn-sub \
-  --project="$PROJ_ID" --region="$REGION" \
-  --update-env-vars="CREDIT_EXPIRE_DATE=YYYY-MM-DD" \
-  --quiet
-```
+When extending `CREDIT_EXPIRE_DATE`, update **both** `vpn-guard` and `/etc/xray-traffic-guard/config.env` on every VM so the local L1 expiry gate stays in sync.
 
 ---
 
 ## 6. L4: Artifact Registry Cleanup & Cloud Logging Exclusions
 
 ### Artifact Registry cleanup policy (keep storage well below 0.5 GB free tier)
-Cloud Run `--source` creates the `cloud-run-source-deploy` repository in `$REGION`. Write the JSON policy via Python to a temp file and attach it:
-
+Write the JSON policy via Python to a temp file and attach it to `cloud-run-source-deploy`:
 ```json
 [
   {
@@ -241,11 +277,10 @@ Cloud Run `--source` creates the `cloud-run-source-deploy` repository in `$REGIO
   }
 ]
 ```
-
 ```bash
 gcloud artifacts repositories set-cleanup-policies cloud-run-source-deploy \
   --project="$PROJ_ID" \
-  --location="$REGION" \
+  --location="$PRIMARY_REGION" \
   --policy="$POLICY_FILE" \
   --no-dry-run \
   --quiet
@@ -253,18 +288,16 @@ gcloud artifacts repositories set-cleanup-policies cloud-run-source-deploy \
 ```
 
 ### Cloud Logging exclusion (prevents token URL logging & log overage)
-Cloud Run platform `run.googleapis.com/requests` logs include full request URLs (which contain `SUB_TOKEN`) and can incur logging fees if scanned heavily. Exclude routine `vpn-sub` request logs on the `_Default` sink using `--flags-file` JSON (works identically on macOS, Linux, and Windows PowerShell with zero `%2F` or quote-escaping issues):
-
+Exclude routine `vpn-sub` request logs (which contain `SUB_TOKEN`) on `_Default` via `--flags-file` JSON while keeping `vpn-guard` audit logs intact:
 ```json
 {
   "--add-exclusion": {
     "name": "exclude-vpn-sub-requests",
-    "description": "Drop Cloud Run subscription request logs containing token URLs and 404 scans",
+    "description": "Drop public Cloud Run subscription request logs containing token URLs and 404 scans",
     "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"vpn-sub\" AND logName=\"projects/<PROJ_ID>/logs/run.googleapis.com%2Frequests\""
   }
 }
 ```
-
 ```bash
 gcloud logging sinks update _Default \
   --project="$PROJ_ID" \
@@ -273,15 +306,12 @@ gcloud logging sinks update _Default \
 # Delete $SINK_FLAGS_FILE immediately
 ```
 
-*(Note: `--allow-unauthenticated` with `max-instances=1` caps concurrent instances, not total monthly request count; L4 log exclusion plus L2 net-spend auto-unlink serve as the backstop against scanning traffic.)*
-
 ---
 
-## 7. Clash / Mihomo Split-Routing & DNS Design Notes
+## 7. Clash / Mihomo Failover, Provider & DNS Design Notes
 
-- **Dual-vendor encrypted CN DoH (`223.5.5.5` + `doh.pub`)**: `assets/clash-profile.template.yaml` pairs AliDNS IP DoH (`https://223.5.5.5/dns-query`, zero hostname bootstrap) with DNSPod's official domain (`https://doh.pub/dns-query`, bootstrapped via encrypted IP DoH `223.5.5.5` / `223.6.6.6` in `default-nameserver`, with `119.29.29.29` as fallback). This avoids single-vendor rate limits on shared-egress campus networks and keeps domestic `DIRECT` resolution working on corporate/campus Wi-Fi that blocks outbound UDP 53. Top-of-file `IP-CIDR` / `DOMAIN` DIRECT rules keep CN DoH direct even before `geoip.dat` loads.
-- **Private & captive-portal domains via `system`**: `"geosite:private"` and OS captive-portal probes (`captive.apple.com`, `connectivitycheck.gstatic.com`, `detectportal.firefox.com`, `msftconnecttest.com`, `msftncsi.com`) use `system` DNS (and explicit `DIRECT` rules) so routers/NAS and hotel/campus login portals keep working without putting `system` into `default-nameserver` (which can loop on Linux `systemd-resolved` + TUN).
-- **IPv4 requirement & `ipv6: false`**: Both top-level and `dns` set `ipv6: false` to avoid IPv6 blackhole timeouts on campus networks. The node itself uses a static IPv4 address, so an IPv4-reachable network (or NAT64/CLAT) is required.
-- **Geodata mirror**: `geox-url` points to `testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/...` for Mainland China updates. Clients like Clash Verge Rev ship with bundled `geosite.dat`/`geoip.dat`; bare Mihomo or clients without bundled data fetch them directly on first boot.
-- **Why `GEOIP,CN,DIRECT` before `MATCH,Proxy` (and privacy tradeoff)**: Known CN sites, CN CDNs, Apple/Microsoft/Game updates, domestic video/cloud drives, and common P2P downloaders hit `DIRECT` first; unknown domains query CN DoH and Proxy DoH concurrently so unknown domestic IPs still hit `GEOIP,CN,DIRECT` without burning GCP egress, while unknown overseas sites work via `MATCH,Proxy`. (Tradeoff: unknown non-listed overseas domains are still queried against CN DoH during classification; known overseas domains in `geosite:geolocation-!cn` go exclusively to Proxy DoH.)
-- **Why QUIC (UDP 443) is rejected only for proxied traffic**: VLESS+Reality runs over TCP 443. Tunneling HTTP/3 QUIC over a TCP tunnel causes head-of-line blocking and wastes `e2-micro` CPU/egress. Rejecting UDP 443 *after* all `DIRECT` rules forces proxied browsers to cleanly fall back to HTTP/2 over TCP while leaving domestic QUIC untouched (note: UDP-only apps without TCP fallback on port 443 will be blocked if proxied).
+- **Why `proxy-providers` instead of relying only on `Profile-Update-Interval`**: GUI clients differ (for example, FlClash v0.9.4 ignores the `Profile-Update-Interval` header and defaults to daily updates). Mihomo's native `proxy-providers` (`interval: 3600` seconds, `ETag/304` supported by `vpn-sub`) refreshes node lists consistently across Clash Verge Rev, FlClash, and Mihomo Party.
+- **Avoiding provider bootstrap deadlocks**: `proxy-providers` defaults to `proxy: DIRECT` (verified during deployment against the user's real network) with `DOMAIN,<SUB_HOST>,DIRECT`, and every deployment also produces a self-contained offline YAML embedding all verified nodes directly so first boot or provider failure never locks the client out.
+- **Automatic failover (`Auto-Failover`)**: `type: fallback` with `interval: 60`, `expected-status: 204`, `timeout: 3000`, `lazy: true` switches **new connections** from primary to backup automatically when the primary fails health checks (existing TCP/SSH/download sessions reconnect at the application layer). `Proxy` includes `REJECT` rather than `DIRECT` so overseas traffic never silently leaks unencrypted if all nodes fail.
+- **Dual-vendor encrypted CN DoH (`223.5.5.5` + `doh.pub`)**: Keeps domestic `DIRECT` resolution working on corporate/campus Wi-Fi blocking UDP 53 while resolving `geosite:private` and OS captive-portal probes via `system` DNS.
+- **Proxied QUIC (UDP 443) reject**: Applied *after* all `DIRECT` rules (and bypassed for VM IPs at the top of `rules`), preventing QUIC-over-TCP head-of-line blocking on VLESS nodes while leaving domestic QUIC and any optional single-UDP-port Hysteria 2 node untouched.

@@ -1,0 +1,4 @@
+# Mihomo proxy-providers node list (served by read-only vpn-sub with ETag/304)
+# Rendered by Python during deployment and IP-repair operations.
+proxies:
+__PROVIDERS_PROXIES_BLOCK__

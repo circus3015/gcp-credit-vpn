@@ -1,85 +1,101 @@
 ---
 name: gcp-credit-vpn
-description: Explicit-invocation only (/gcp-credit-vpn or $gcp-credit-vpn); do not auto-invoke. Guide any user through turning Google Cloud credits ($10/$40/$100/mo or $300 Free Trial) into a four-layer billing-guarded VLESS + Reality VPN with China split-routing and cross-device Mihomo subscription + offline YAML delivery.
+description: Explicit-invocation only (/gcp-credit-vpn or $gcp-credit-vpn); do not auto-invoke. Guide any user through turning Google Cloud credits ($10/$40/$100/mo or $300 Free Trial) into a cost-guarded, resilient VLESS + Reality VPN (dual-region automatic failover on $40+, single-region on $10) with strict four-layer anti-overcharge safeguards, China split-routing, and cross-client Mihomo proxy-providers + offline YAML delivery.
 user-invocable: true
 disable-model-invocation: true
 ---
 
 # GCP Credit VPN Autopilot
 
-Turn Google Cloud promotional credits into a personal VLESS + Reality VPN with **four-layer anti-overcharge safeguards**, China split-routing, and HTTPS subscription delivery for Mihomo ≥ 1.19 clients.
+Turn Google Cloud promotional credits into a personal, resilient **VLESS + Reality** VPN (with **dual-region automatic failover on `$40+`**, optional single-UDP-port **Hysteria 2** on the primary node, and **strict four-layer anti-overcharge safeguards**) using **Standard Tier** networking — zero custom domain purchase required.
 
 ## Core Principles
 
-1. **Minimize out-of-pocket risk (top priority).** Always deploy all four guard layers: L1 VM `tc` rate cap + 60s `disable --now`/nftables hard cutoff, L2 net-spend Pub/Sub -> auto-unlink billing, L3 credit-expiry Scheduler auto-unlink, L4 AR cleanup + Cloud Run `max-instances=1` + log exclusion. Never promise an absolute zero-charge guarantee (GCP billing data lags by hours to 24h, and VAT/sibling projects can affect coverage).
-2. **AI does the work; user prompts stay 1–3 lines.** Only pause for browser credit checks, `gcloud auth login`, plan confirmation, and client import. Every prompt states: what to do, where to go, what to click, and what to reply.
-3. **Never touch existing projects, global `gcloud` defaults, or Clash configs.** Create a dedicated isolated GCP project and pass `--project="$PROJ_ID"` explicitly on every command (never run `gcloud config set project`). Record progress in `~/.config/gcp-credit-vpn/deploy-state.json` immediately after project creation to resume after interruptions and cleanly remove account-level budgets on teardown. Never edit Clash Verge config unless the user explicitly asks (and always back up first).
-4. **Cross-platform (macOS, Linux, and native Windows PowerShell).** Detect OS and Python (`python3` on macOS/Linux; `python` or `py -3` on Windows, or `gcloud`'s bundled Python) first. Use Python for all local file/temp-file generation, template rendering, JSON/IAM inspection, proxy probing, and state updates (avoid POSIX-only `mktemp`, `cat <<EOF`, `chmod`, `grep`, `sed`, `openssl` on the local host). Pass all complex `gcloud` flags via files (`--condition-from-file`, `--env-vars-file`, `--policy`, `--flags-file`) so `cmd.exe`/PowerShell never mangles `^`, `%`, or quotes. *(Examples below use POSIX variables; on Windows PowerShell translate `VAR="x"` -> `$VAR = "x"`, `export HTTPS_PROXY=...` -> `$env:HTTPS_PROXY = "..."`, `\` -> `` ` ``, and `chmod 600` -> `icacls <file> /inheritance:r /grant:r "$($env:USERNAME):(R,W)"`. Commands run inside the VM via `gcloud compute ssh` always execute on Debian 12 Linux.)*
+1. **Stay strictly inside promotional credits (non-negotiable red line).**
+   - Always run a **pre-deployment cost admission check** (accounting for sibling projects on the same billing account, Always Free `e2-micro` & 200 GiB Standard egress contention, 60s sampling overshoot, and ancillary SKUs). If a configuration cannot fit comfortably under the credit ceiling, **downgrade or refuse to deploy**.
+   - Always deploy all four guard layers:
+     - **L1 (VM)**: boot-gate verified `tc` rate cap (fail-closed) + 60s `disable --now` & high-priority `nftables` TCP/UDP cutoff + local `CREDIT_EXPIRE_DATE` gate + missing/corrupt `state.json` fail-closed.
+     - **L2 (Billing)**: private `--no-allow-unauthenticated` `vpn-guard` verifying exact `billingAccountId` / `budgetId` / billing cycle -> auto-unlink billing.
+     - **L3 (Expiry)**: daily Cloud Scheduler OIDC check -> auto-unlink billing 2 days before credit expiration (paired with VM local expiry gate).
+     - **L4 (Hygiene)**: split read-only `vpn-sub` (with in-memory cache + ETag/304) from private `vpn-guard`; GCS `soft-delete=0d`; Artifact Registry `keepCount=1`; Cloud Logging request log exclusion.
+   - **Be honest about the platform boundary**: only an **un-upgraded `$300` Free Trial** guarantees hard zero-charge stop at the GCP platform layer. On paid billing accounts carrying `$10/$40/$100/mo` credits, GCP billing data lags by hours to 24h and regional taxes (VAT) or sibling projects can affect credit coverage — always require explicit user confirmation before provisioning.
+2. **Concise, crystal-clear interaction.** Keep every user prompt to 1–3 lines: state what to do, where to click, and what to reply. Pause explicitly for credit confirmation, `gcloud auth login`, plan/risk confirmation, optional add-ons, and client import.
+3. **Zero side effects on existing setups.** Always create a dedicated isolated GCP project and pass `--project="$PROJ_ID"` explicitly on every `gcloud` call (never run `gcloud config set project`). Persist `~/.config/gcp-credit-vpn/deploy-state.json` (`chmod 600`) immediately after project creation to support resume, Day-2 IP repair, and clean teardown. Never edit existing Clash GUI config files unless the user explicitly asks (and always back up first).
+4. **Cross-platform (macOS, Linux, and native Windows PowerShell).** Detect OS and Python (`python3` on macOS/Linux; `py -3` or `python` on Windows, or `gcloud`'s bundled Python) first. Use Python for local file/temp-file generation, template rendering (`assets/render_clash.py`), JSON/IAM inspection, proxy probing, and state updates. Pass complex `gcloud` flags via files (`--condition-from-file`, `--env-vars-file`, `--policy`, `--flags-file`). *(Examples below use POSIX variables; translate to PowerShell on Windows. VM commands via `gcloud compute ssh --tunnel-through-iap` always run on Debian 12 Linux.)*
 
 ---
 
-## Step 1 — Claim Credits & Check Eligibility (User Browser Step)
+## Step 1 — Check Existing State, Claim Credits & Confirm Tier
 
-First check `~/.config/gcp-credit-vpn/deploy-state.json`: if an unfinished deployment exists, ask in 1 line whether to **继续上次部署** or **先销毁旧项目与预算再重来**.
+First check `~/.config/gcp-credit-vpn/deploy-state.json`:
+- If a **completed deployment** exists, ask in 2 lines what the user wants to do:
+  > 检测到已有部署（项目 `<PROJECT_ID>`），你想做什么？
+  > 1. **一键维修换 IP**（主节点被封/变慢时安全换新 IP）  2. **检查用量/诊断**  3. **彻底销毁旧项目后重装**
+  *(If the user chooses **1**, jump directly to **Day-2 Safe IP Repair** in [troubleshooting-and-ops.md](references/troubleshooting-and-ops.md).)*
+- If an **unfinished deployment** exists, ask in 1 line whether to **继续上次部署** or **先销毁旧项目与预算再重来**.
 
-No public GCP CLI/API (`gcloud billing`, Cloud Billing API, Budgets API, or BigQuery export) exposes live promotional credit balances or expiration dates, so prompt the user in **3 lines**:
+No public GCP API exposes live promotional credit balances or expiration dates, so prompt the user in **3 lines**:
 
-> 1. 打开 [Developer Benefits](https://me.developers.google.com/benefits) 领取每月赠金并绑定结算账号，再到 [GCP 结算 -> 赠金](https://console.cloud.google.com/billing) 确认状态为 **可用（Active）**，并核对赠金涵盖 Compute/Network（`$300` 试用金切勿点“升级付费账号”；注意部分税区 VAT 可能不由赠金抵扣）。
+> 1. 打开 [Developer Benefits](https://me.developers.google.com/benefits) 领取赠金并绑定结算账号，再到 [GCP 结算 -> 赠金](https://console.cloud.google.com/billing) 确认状态为 **可用（Active）** 且覆盖 Compute/Network（`$300` 试用金切勿点“升级付费账号”）。
 > 2. 直接发一张**赠金页截图**（我来读金额和到期日），或回复：`金额 + 到期日`（例如 `$40/月，2027-05-01到期`）。
-> 3. 如果只知道订阅套餐名（如 Google AI Pro / Ultra），直接告诉我套餐名即可。
+> 3. 如果只知道套餐名（如 Google AI Pro / Ultra），回复套餐名即可。
 
-- **If the user only gives a subscription name**, infer from official [Google Developer Program plans](https://developers.google.com/program/plans-and-pricing) and confirm actual credit amount and expiration date in 1 line:
-  - `Google AI Pro` -> **`$10/月`**；`Google AI Ultra (20TB)` -> **`$40/月`**；`Google AI Ultra (30TB)` -> **`$100/月`**；`GCP 免费试用` -> **`$300`（90 天）**。（官方档位随活动可能调整，不凭套餐名猜测到期日。）
+- Official Google Developer Program plan reference (confirm actual amount & expiry from the billing page; never guess expiration dates):
+  - `Google AI Pro` -> **`$10/月`**；`Google AI Ultra (20TB)` -> **`$40/月`**；`Google AI Ultra (30TB)` -> **`$100/月`**；`GCP 免费试用` -> **`$300`（90 天）**。
 
 ---
 
-## Step 2 — Auto-Probe Proxy, Authorize `gcloud` & Recommend One Plan
+## Step 2 — Auto-Probe Network, Cost Admission & User Confirmation
 
-1. **Detect OS, Python, network & local proxy automatically**:
-   - Check `gcloud` (`command -v gcloud` on macOS/Linux; `Get-Command gcloud` on Windows PowerShell) and a working Python 3 (`python3 --version` on macOS/Linux; on Windows test `py -3 --version` or `python --version` by actually running it — avoid the WindowsApps Store stub — or fall back to `gcloud`'s bundled `platform\bundledpython\python.exe`).
-   - Test Google API reachability directly via Python `urllib.request`; if unreachable, auto-probe common local proxy ports (`7897`, `7890`, `10808`, `1087`) and set `HTTPS_PROXY=http://127.0.0.1:<port>` (`$env:HTTPS_PROXY` on PowerShell) if one works. Only ask the user in 1–2 lines if all fail:
-     > 终端目前连不上 Google，请打开本地代理（或 TUN 模式），或告诉我代理端口号，弄好后回我“好了”。
-2. **Install `gcloud` if missing**: macOS `brew install --cask gcloud-cli`; Linux/WSL apt or official tarball; Windows `winget install --id Google.CloudSDK -e` (refresh `PATH` in the current PowerShell session from Machine+User env vars or invoke `$env:LOCALAPPDATA\Google\Cloud SDK\google-cloud-sdk\bin\gcloud.cmd`).
-3. **If not signed in**, prompt in **1–2 lines**:
-   > 请在终端运行 `gcloud auth login`，在弹出的浏览器里用**领赠金的同一个 Google 账号**点允许，完成后回我“好了”。
-4. **Inspect billing account, currency & sibling projects automatically**:
-   - Run `gcloud billing accounts list` (auto-select if only one `OPEN` account; ask in 1 line only if multiple `OPEN` accounts exist).
-   - Read billing currency via `gcloud billing accounts describe "$BILLING_ACCOUNT_ID" --format="value(currencyCode)"` (defaults to `USD` if empty; convert USD budget amounts into the billing account's currency before creating budgets).
-   - Run `gcloud billing projects list --billing-account="$BILLING_ACCOUNT_ID"` to detect whether other active projects share this billing account's credits, Standard Tier 200 GiB/mo free egress, and Always Free `e2-micro`.
+1. **Detect OS, Python, `gcloud`, and local proxy automatically**:
+   - Check `gcloud` and working Python 3; install `gcloud` if missing (`brew install --cask gcloud-cli` / apt / `winget install --id Google.CloudSDK -e`).
+   - Test Google API reachability directly via Python `urllib.request`; if unreachable, auto-probe common local proxy ports (`7897`, `7890`, `10808`, `1087`) and export `HTTPS_PROXY=http://127.0.0.1:<port>` if one works. Only ask the user in 1 line if all fail:
+     > 终端连不上 Google，请开启本地代理（或 TUN 模式），或告诉我代理端口，弄好后回“好了”。
+2. **Authorize `gcloud` (if not signed in)** in **1 line**:
+   > 请在终端运行 `gcloud auth login`，用**领赠金的同一个 Google 账号**点允许，完成后回“好了”。
+3. **Inspect billing account, currency, sibling projects & Scheduler quota**:
+   - `gcloud billing accounts list` (auto-select if only one `OPEN` account; ask in 1 line only if multiple `OPEN` accounts exist).
+   - Read currency: `gcloud billing accounts describe "$BILLING_ACCOUNT_ID" --format="value(currencyCode)"` (default `USD`; convert budget amounts to integer currency units before creating budgets).
+   - `gcloud billing projects list --billing-account="$BILLING_ACCOUNT_ID"` to detect sibling projects competing for Always Free `e2-micro`, the account-wide **200 GiB/mo** Standard Tier free egress, and the 3 free Cloud Scheduler jobs.
+4. **Live Asia Region Latency Probe (for `$40+` / `$300` tiers)**:
+   - Measure direct reachability and TTFB from the user's real network (bypassing `HTTPS_PROXY` when no host TUN forces tunneling) toward Google Cloud Standard endpoints in **`asia-east2` (香港)**, **`asia-northeast1` (东京)**, **`asia-east1` (台湾)**, and **`asia-southeast1` (新加坡)** (e.g., via official GCP region ping endpoints or small test probes) so the primary region is chosen empirically for the user's ISP instead of guessing.
 
-### Tier & Budget Matrix (check `https://cloud.google.com/vpc/network-pricing` at deploy time)
+### Cost Admission & Topology Matrix (Default: `Standard` Tier + `On-Demand`)
 
-> **Pricing check**: Confirm on `https://cloud.google.com/vpc/network-pricing` whether Standard Tier's **200 GiB/mo free egress** is per billing account (current rule) or per region; overage is `~$0.085/GiB` (Premium to China is `~$0.23/GiB`). Estimates below assume USD and an unshared account; when sibling projects exist, pick the lower shared `LIMIT_GIB` (and factor in VM cost if Always Free `e2-micro` may be taken). For `$300` 90-day trial, size against remaining balance and remaining days.
+> Verify current prices on `https://cloud.google.com/vpc/network-pricing` and `https://cloud.google.com/products/compute/pricing/general-purpose` before provisioning. Standard Tier shares **200 GiB/mo free egress per billing account** (`~$0.085/GiB` overage across Hong Kong, Tokyo, Taiwan, Singapore, and Oregon). Always Free `e2-micro` + 30 GB `pd-standard` covers **1 instance-month total across eligible US regions (`us-west1` / `us-central1` / `us-east1`)**.
 
-| Monthly Credit | Region & Network Tier | Hard Cap (`LIMIT_GIB`) | `tc` Cap | Est. Worst-Case | Gross Budget (`exclude-all-credits`) | Net Guard (`include-all-credits`) |
+| Monthly Credit | Default Topology | Est. Fixed (31d, VM+IP+Disk) | Pre-Split L1 Cap (`LIMIT_GIB`) | `tc` Cap | Gross Budget (`exclude-all-credits`) | Net Guard (`include-all-credits`) |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| **`$10/mo`** (AI Pro) | `us-west1` + **Standard** *(default)* | `190 GiB` *(50 GiB if shared)* | `50 Mbps` | `~$3.65` *(if Always Free VM)* | **`8` USD eq.** | **`1` USD eq.** (auto-unlink) |
-| **`$40/mo`** | `asia-east1` + **Standard** *(default)* | `300 GiB` *(200 GiB if shared)* | `150 Mbps` | `~$20` *(~$11.5 at 200G)* | **`36` USD eq.** | **`1` USD eq.** (auto-unlink) |
-| **`$40/mo`** *(low-jitter)* | `asia-east1` + **Premium** | `100 GiB` *(80 GiB if shared)* | `150 Mbps` | `~$34.5` | **`36` USD eq.** | **`1` USD eq.** (auto-unlink) |
-| **`$60/mo`** | `asia-east1` + **Standard** / **Premium** | `500 GiB` (Std, `350` shared) / `180 GiB` (Prem, `150` shared) | `200 Mbps` | `~$37` (Std) / `~$53` (Prem) | **`55` USD eq.** | **`1` USD eq.** (auto-unlink) |
-| **`$100/mo`** | `asia-east1` + **Standard** / **Premium** | `700 GiB` (Std, `500` shared) / `300 GiB` (Prem, `220` shared) | `200 Mbps` | `~$54` (Std) / `~$80.5` (Prem) | **`90` USD eq.** | **`1` USD eq.** (auto-unlink) |
+| **`$10/mo`** (AI Pro) | **Single VM**: `us-west1` Standard *(refuse if Always Free VM is taken!)* | `~$3.72` *(free VM+disk)* | `180 GiB` *(40 GiB if shared egress)* | `50 Mbps` | **`8` USD eq.** | **`1` USD eq.** (auto-unlink) |
+| **`$40/mo`** | **Dual-Region Standard**: Fastest Asia (`asia-east2` HK / `asia-northeast1` JP / `asia-east1` TW) + `us-west1` Backup | `~$15.1–$16.6` *(unshared)* / `~$22–$23` *(0 free)* | **Unshared**: Primary `180` + Backup `60`<br>**Shared (0 free)**: Primary `80` + Backup `20` | `150 Mbps` / `80 Mbps` | **`36` USD eq.** | **`1` USD eq.** (auto-unlink) |
+| **`$100/mo`** | **Dual-Region Standard**: Fastest Asia + `us-west1` Backup | `~$15.1–$16.6` *(unshared)* / `~$22–$23` *(0 free)* | **Unshared**: Primary `500` + Backup `150`<br>**Shared (0 free)**: Primary `400` + Backup `100` | `200 Mbps` / `150 Mbps` | **`90` USD eq.** | **`1` USD eq.** (auto-unlink) |
+| **`$300` Trial (90d)** | Size by remaining balance & remaining days (Dual-Region Standard if balance ≥ `$120` & ≥ 30d left) | Same as above | Sized so `(fixed + overage + 60s overshoot) × remaining_months < balance × 0.85` | `150 Mbps` | `85%` of remaining balance | Platform hard stop (un-upgraded) |
 
-5. **Output ONE tailored recommendation in 2–3 lines** (explicitly mentioning that auto-unlink may irreversibly delete project resources, and lowering `LIMIT_GIB` if sibling projects were detected):
+- **Hard Admission Rules (never bypass)**:
+  - **`$10/mo`**: If sibling projects already consume the account's Always Free `e2-micro` (`~$9.95/mo` for 1 paid VM + IP alone before disk/control plane), **stop and refuse deployment** rather than risking overcharge. Never deploy 2 VMs on `$10/mo`.
+  - **`$40/mo` with sibling projects (assume 0 free VM + 0 free egress)**: Fixed 2-VM cost is `~$22–$23/mo`. Pre-split quotas **must** stay ≤ `80 GiB` primary + `20 GiB` backup (`100 × $0.085 = $8.50`, plus worst-case 60s overshoot `~1.6 GiB` and `$3` buffer ≈ `$34.50 < $36`). If the user wants higher quota on a shared `$40/mo` account, downgrade to single-region Standard.
+  - **Optional single-UDP-port Hysteria 2 (primary node only)**: Offer as an opt-in experiment for users who want evening-peak packet-loss resistance or TCP-443 fallback on non-UDP-blocked networks (uses default congestion control first on 0.25-vCPU `e2-micro` + SHA-256 cert pinning; never opens a wide port-hopping range by default).
 
-> 按你的 `<额度>` 赠金，推荐：`<地区> + Standard 网络 + 月上限 <LIMIT_GIB> GiB + 预算 <GROSS_BUDGET>`（月费估算 `<估算>`，配四层防超额保护与到期前 2 天自动解绑；账单存在延迟无法绝对保证零自付，且触发自动解绑后该项目 VM/IP 可能被不可逆删除）。
-> 确认按此配置请回复 **开始**（需要晚高峰更稳的 Premium 或换地区请直说）。
+5. **Present ONE clear plan & explicit choices in 3–4 lines and wait for user confirmation**:
 
-*(Optional alt region: `asia-northeast1` Tokyo, same ~$11.4/mo fixed cost. Parameterize `REGION_LABEL`, `NODE_NAME="GCP-${REGION_LABEL}-Reality"`, `PROFILE_FILE="gcp-${REGION_CODE}.yaml"` e.g. `gcp-tw.yaml` / `gcp-usw.yaml` / `gcp-jp.yaml`.)*
+> 按你的 `<额度>` 赠金与实测结果，推荐：**`<拓扑>`（主区 `<主区>` + 备区 `<备区/无>`，Standard 网络，月上限 `<上限>`，预算 `<GROSS_BUDGET>`）**，月固定费约 `<估算>`，配四层防超额保护与到期前 2 天自动解绑。
+> ⚠️ 提示：仅未升级的 `$300` 试用账号由 GCP 平台硬保零扣费；付费结算账号的月赠金受账单延迟影响，无法绝对保证 100% 零自付，且触发自动解绑后项目资源可能被不可逆删除。
+> 请确认回复：**开始**（如需换地区、改单机省赠金，或在主节点加开**单端口 Hysteria 2** 实验加速请一并说明）。
 
 ---
 
-## Step 3 — Provision Isolated Project, Hardened VM & Xray (Automated)
+## Step 3 — Provision Isolated Project, Hardened VMs & Verified Clean IPs (Automated)
 
-Before starting Steps 3–5, tell the user:
-> 接下来我会自动完成全部部署，全程约 **10 分钟**，期间你无需操作。
+Before starting Steps 3–5, inform the user in 1 line:
+> 接下来会自动完成全部部署与连通性验收（约 **8–12 分钟**），期间无需操作。
 
-Output one progress line per stage (`[1/5]` … `[5/5]`). Persist `~/.config/gcp-credit-vpn/deploy-state.json` (`chmod 600`) **immediately after creating the project** and update after each stage (`project_id`, `billing_account_id`, `currency`, `region`, `zone`, `network_tier`, `bucket`, `static_ip`, `limit_gib`, `rate_limit_mbps`, `profile_file`, `node_name`, `credit_expire_date`, `budget_ids`, `completed_step`). Pass `--project="$PROJ_ID"` explicitly on every `gcloud` call.
+Print one progress line per stage (`[1/5]` … `[5/5]`). Persist `~/.config/gcp-credit-vpn/deploy-state.json` (`chmod 600`) immediately after project creation and update after each stage (`project_id`, `billing_account_id`, `currency`, `topology`, `nodes[]` with `role`/`vm_name`/`region`/`zone`/`static_ip_name`/`observed_ip`/`network_tier`/`limit_gib`/`rate_limit_mbps`/`state_object`/`hy2_port`, `bucket`, `sub_url`, `guard_url`, `profile_file`, `providers_file`, `credit_expire_date`, `budget_ids`, `completed_step`).
 
-### `[1/5]` Project, APIs & Least-Privilege SAs
-Generate IDs cross-platform via `python3 -c "import secrets, datetime; print(...)"`:
+### `[1/5]` Isolated Project, APIs, Bucket (`soft-delete=0d`) & Least-Privilege SAs
+Generate random project/bucket suffixes via Python `secrets`. Enable required APIs:
 ```bash
 gcloud projects create "$PROJ_ID" --name="personal-vpn" --quiet
-# Immediately record project_id in ~/.config/gcp-credit-vpn/deploy-state.json before linking billing
+# Immediately record project_id in deploy-state.json before linking billing
 gcloud billing projects link "$PROJ_ID" --billing-account="$BILLING_ACCOUNT_ID" --quiet
 gcloud services enable --project="$PROJ_ID" --quiet \
   compute.googleapis.com \
@@ -94,129 +110,126 @@ gcloud services enable --project="$PROJ_ID" --quiet \
   pubsub.googleapis.com \
   cloudscheduler.googleapis.com
 ```
-Create bucket & `vpn-sub-writer` SA **before** VM creation so the VM attaches `vpn-sub-writer` directly (zero static JSON private keys!), then verify the IAM condition took effect:
+Create the dedicated GCS bucket with **soft delete disabled (`--soft-delete-duration=0d`)** so overwriting `state-*.json` every 5 minutes never accumulates hidden soft-deleted storage charges, then create per-node writer SA (`vpn-node-writer`) restricted via IAM Condition ONLY to `state*.json` objects:
 ```bash
 gcloud storage buckets create "gs://$BUCKET" --project="$PROJ_ID" \
-  --location="$REGION" --uniform-bucket-level-access --public-access-prevention --quiet
+  --location="$PRIMARY_REGION" \
+  --uniform-bucket-level-access \
+  --public-access-prevention \
+  --soft-delete-duration=0d \
+  --quiet
 
-gcloud iam service-accounts create vpn-sub-writer --project="$PROJ_ID" \
-  --display-name="VPN Traffic Guard Writer" --quiet
+gcloud iam service-accounts create vpn-node-writer --project="$PROJ_ID" \
+  --display-name="VPN L1 Traffic Guard State Writer" --quiet
 
-# IAM Condition via --condition-from-file (works identically on macOS, Linux, and Windows PowerShell)
-# Write temp JSON with Python:
-#   {"title": "only-state-json", "expression": "resource.name == \"projects/_/buckets/${BUCKET}/objects/state.json\""}
+# IAM Condition JSON written via Python (--condition-from-file):
+#   {"title": "only-state-json", "expression": "resource.name.startsWith(\"projects/_/buckets/${BUCKET}/objects/state\") && resource.name.endsWith(\".json\")"}
 gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" \
-  --member="serviceAccount:vpn-sub-writer@${PROJ_ID}.iam.gserviceaccount.com" \
+  --member="serviceAccount:vpn-node-writer@${PROJ_ID}.iam.gserviceaccount.com" \
   --role="roles/storage.objectUser" \
   --condition-from-file="$COND_FILE" \
   --quiet
-# Remove $COND_FILE immediately, then verify via Python that get-iam-policy JSON contains objects/state.json
+# Remove $COND_FILE immediately and verify via Python get-iam-policy JSON
 ```
 
-### `[2/5]` Network Hardening & VM Creation
-```bash
-# Static IP matching chosen NETWORK_TIER (STANDARD or PREMIUM)
-gcloud compute addresses create vpn-ip --project="$PROJ_ID" \
-  --region="$REGION" --network-tier="$NETWORK_TIER" --quiet
-STATIC_IP=$(gcloud compute addresses describe vpn-ip --project="$PROJ_ID" \
-  --region="$REGION" --format='value(address)')
+### `[2/5]` Network Hardening & VM Provisioning (Single or Dual-Region)
+1. **Firewall rules (strictly driven by configured port list)**:
+   - Allow ingress TCP `443` for tag `vpn-node` (`allow-vpn-443`).
+   - Only if optional single-UDP-port Hysteria 2 is enabled on the primary node, allow ingress UDP `<HY2_PORT>` for tag `vpn-primary` (`allow-vpn-hy2`).
+   - Delete `default-allow-rdp` idempotently (`|| true`).
+   - Restrict `default-allow-ssh` to GCP IAP (`--source-ranges=35.235.240.0/20`).
+2. **Create VM(s) initially with Shielded VM enabled and a temporary `STANDARD` external IP** (so an unreachable recycled IP can be swapped cheaply before promoting to a reserved Static IP):
+   ```bash
+   # Run for primary (and backup when dual-region is selected)
+   gcloud compute instances create "$VM_NAME" --project="$PROJ_ID" \
+     --zone="$ZONE" \
+     --machine-type=e2-micro \
+     --image-family=debian-12 \
+     --image-project=debian-cloud \
+     --boot-disk-type=pd-standard \
+     --boot-disk-size=10GB \
+     --network-tier=STANDARD \
+     --shielded-secure-boot \
+     --shielded-vtpm \
+     --shielded-integrity-monitoring \
+     --tags="$VM_TAGS" \
+     --service-account="vpn-node-writer@${PROJ_ID}.iam.gserviceaccount.com" \
+     --scopes="https://www.googleapis.com/auth/devstorage.read_write" \
+     --quiet
+   ```
 
-# Ingress: TCP 443 only (no UDP 443); delete RDP idempotently; restrict SSH to GCP IAP only
-gcloud compute firewall-rules create allow-vpn-443 --project="$PROJ_ID" \
-  --allow=tcp:443 --target-tags=vpn-node --direction=INGRESS --quiet
-gcloud compute firewall-rules delete default-allow-rdp --project="$PROJ_ID" --quiet || true
-gcloud compute firewall-rules update default-allow-ssh --project="$PROJ_ID" \
-  --source-ranges=35.235.240.0/20 --quiet
-
-# Always specify pd-standard (10GB), debian-12, network-tier, and least-privilege SA
-gcloud compute instances create vpn-node --project="$PROJ_ID" \
-  --zone="$ZONE" \
-  --machine-type=e2-micro \
-  --image-family=debian-12 \
-  --image-project=debian-cloud \
-  --boot-disk-type=pd-standard \
-  --boot-disk-size=10GB \
-  --network-tier="$NETWORK_TIER" \
-  --address="$STATIC_IP" \
-  --tags=vpn-node \
-  --service-account="vpn-sub-writer@${PROJ_ID}.iam.gserviceaccount.com" \
-  --scopes="https://www.googleapis.com/auth/devstorage.read_write" \
-  --quiet
-```
-
-### `[3/5]` OS, Swap, BBR, Pinned Xray & L1 Traffic Guard
-Connect via IAP (`gcloud compute ssh vpn-node --project="$PROJ_ID" --zone="$ZONE" --tunnel-through-iap --quiet`; on Windows PowerShell, write all VM files/scripts locally with Python `newline="\n"` so Debian never sees CRLF, upload via `gcloud compute scp --tunnel-through-iap`, and execute a single quote-free `--command="bash /tmp/vpn-setup/setup.sh"`):
-1. **Packages, 1 GB Swap & BBR**: install `nftables vnstat iproute2`, create 1G `/swapfile` (`chmod 600`, `/etc/fstab`), apply `/etc/sysctl.d/99-bbr.conf` (`fq`, `bbr`, `vm.swappiness=10`) with `sudo /usr/sbin/sysctl --system`.
-2. **Install pinned Xray version** (download to file first so a failed `curl` never runs an empty shell; pinned commit SHA of `XTLS/Xray-install` + verified Xray `v26.11.9`; see [troubleshooting-and-ops.md](references/troubleshooting-and-ops.md) for updating):
+### `[3/5]` OS Hardening, Dynamic Reality Target Selection, Pinned Xray, Optional HY2 & Boot-Gated L1
+Connect via IAP (`gcloud compute ssh ... --tunnel-through-iap`; on Windows write scripts with `newline="\n"`, copy via `gcloud compute scp --tunnel-through-iap`, and run a single quote-free command):
+1. **Packages, Automatic Security Updates, 1 GB Swap, BBR & Socket Buffers**: install `nftables vnstat iproute2 conntrack unattended-upgrades`, enable automatic Debian security patching (`dpkg-reconfigure -f noninteractive unattended-upgrades`), create 1G `/swapfile` (`chmod 600`, `/etc/fstab`), and apply `/etc/sysctl.d/99-vpn-net.conf` (`fq`, `bbr`, `vm.swappiness=10`, `net.core.rmem_max=16777216`, `net.core.wmem_max=16777216`) with `sudo /usr/sbin/sysctl --system`.
+2. **Install pinned Xray** (`XTLS/Xray-install` pinned commit SHA + verified Xray `v26.11.9`; download to file first, never pipe `curl | bash`):
    ```bash
    curl -fsSL https://raw.githubusercontent.com/XTLS/Xray-install/9d3ad49a3294d4c1d042f1fb6a16360b4d1befd1/install-release.sh -o /tmp/xray-install.sh
    sudo bash /tmp/xray-install.sh install --version v26.11.9
    rm -f /tmp/xray-install.sh
-   /usr/local/bin/xray version | head -n 1
    ```
-3. **Generate credentials & Reality target**:
-   - Run `xray uuid`, `xray x25519` (Xray v26+ prints `PrivateKey:` and `Password (PublicKey):`), and `python3 -c "import secrets; print(secrets.token_hex(8))"` for `SHORT_ID`.
-   - Probe clean enterprise targets (`www.asus.com`, `www.oracle.com`, `www.cisco.com`; **never** `microsoft.com` / `apple.com` / `icloud.com`) with `curl -sI -o /dev/null --max-time 5 -w "code=%{http_code} ver=%{http_version} time=%{time_total}" --tlsv1.3 --http2 "https://$h/"`.
-   - Render `assets/xray-config.template.json` to `/usr/local/etc/xray/config.json` (`root:xray`, `0640`). The template sets `domainStrategy: IPIfNonMatch` and blocks `geoip:private`, `169.254.169.254/32`, `metadata.google.internal`, `google.internal`, and `bittorrent`.
-   - Validate with `sudo /usr/local/bin/xray run -test -config /usr/local/etc/xray/config.json` (must show zero warnings), restart, and check `systemctl is-active xray`.
-4. **Deploy L1 Traffic Guard**:
-   - Detect default NIC (`ip route show default`, typically `ens4`).
-   - Render `assets/xray-traffic-guard.conf.template` -> `/etc/xray-traffic-guard/config.env` (`chmod 644`, with `IFACE`, `GCS_BUCKET`, `LIMIT_GIB`, `RATE_LIMIT_MBPS`).
-   - Copy `assets/xray-traffic-guard.py` -> `/usr/local/sbin/xray-traffic-guard.py` (`chmod 755`). Uses `systemctl disable --now xray` + `nftables` TCP 443 drop with post-condition verification.
-   - Copy `assets/xray-traffic-guard.service` and `assets/xray-traffic-guard.timer` -> `/etc/systemd/system/`, then `sudo systemctl daemon-reload && sudo systemctl enable --now xray-traffic-guard.timer`.
-   - Run `sudo /usr/local/sbin/xray-traffic-guard.py --status` and verify `GCS Sync OK: True` and `applied=True` for `tc`.
+3. **Select Reality Target by Acceptance Rules (NOT a fixed hardcoded list)**:
+   - Probe candidate non-CN enterprise TLS 1.3 + HTTP/2 targets from the VM's region (`curl -sI -o /dev/null --max-time 5 -w "code=%{http_code} ver=%{http_version} time=%{time_total}" --tlsv1.3 --http2 "https://$h/"`):
+     - Require HTTP `200` (no redirect), HTTP/2 (`ver=2`), TLS 1.3 with X25519, exact SNI/cert match, low regional RTT, and **zero warnings** from `xray run -test`.
+     - For dual-region deployments, pick **two distinct targets on different CDNs/upstream providers** for primary and backup.
+   - Generate per-VM `UUID`, `x25519` keypair, and 8-byte hex `SHORT_ID`; render `assets/xray-config.template.json` to `/usr/local/etc/xray/config.json` (`root:xray`, `0640`) and verify zero warnings with `sudo /usr/local/bin/xray run -test -config /usr/local/etc/xray/config.json`.
+4. **Optional Single-UDP-Port Hysteria 2 (primary node only, if user opted in)**:
+   - Install pinned Hysteria 2 release binary running under a dedicated unprivileged `hysteria` user (with `CAP_NET_BIND_SERVICE` only, never `root` or `CAP_NET_ADMIN`), generate a self-signed ECDSA P-256 cert (`/etc/hysteria/cert.pem`, `/etc/hysteria/key.pem`, `0640` `root:hysteria`), compute its lowercase SHA-256 fingerprint (`openssl x509 -noout -fingerprint -sha256`), render `assets/hysteria2-config.template.yaml` -> `/etc/hysteria/config.yaml`, and add `hysteria-server` to `PROXY_SERVICES` + `<HY2_PORT>` to `UDP_PORTS`.
+5. **Deploy Boot-Gated L1 Traffic Guard**:
+   - Render `assets/xray-traffic-guard.conf.template` -> `/etc/xray-traffic-guard/config.env` (`NODE_ROLE`, `IFACE`, `GCS_BUCKET`, `STATE_OBJECT`, `LIMIT_GIB`, `RATE_LIMIT_MBPS`, `TCP_PORTS`, `UDP_PORTS`, `PROXY_SERVICES`, `CREDIT_EXPIRE_DATE`).
+   - Install `assets/xray-traffic-guard.py` -> `/usr/local/sbin/xray-traffic-guard.py` (`chmod 755`), plus `xray-traffic-guard-boot.service`, `xray-traffic-guard.service`, and `xray-traffic-guard.timer` -> `/etc/systemd/system/`.
+   - Add systemd drop-in `/etc/systemd/system/xray.service.d/10-traffic-guard.conf` (and same for `hysteria-server.service.d/` when enabled) with `Requires=xray-traffic-guard-boot.service` and `After=xray-traffic-guard-boot.service` so proxies cannot start unless `tc`, durable state, and `CREDIT_EXPIRE_DATE` pass!
+   - Enable `xray-traffic-guard-boot.service`, `xray-traffic-guard.timer`, and proxy service(s); run `sudo /usr/local/sbin/xray-traffic-guard.py --status` and confirm `GCS Sync OK: True`, `applied=True` for `tc`, and `Capped: False`.
+6. **Direct User-Network Clean-IP Acceptance -> Promote to Static IP**:
+   - Test the VM's temporary IP from the user's real network (bypassing `HTTPS_PROXY` when not behind a forced host TUN): TCP 443 -> TLS 1.3 SNI -> real VLESS Reality auth & `generate_204` via isolated local Mihomo if installed.
+   - If unreachable from the user's direct network while healthy on the VM itself, swap the temporary `STANDARD` IP (`delete-access-config` + `add-access-config --network-tier=STANDARD`) up to **3 attempts** (stop and report diagnostics if all 3 fail). If a host TUN prevents direct isolation, explicitly record `direct_verified=false` in the report.
+   - Once accepted, **promote the working ephemeral IP to a regional `STANDARD` Static IP** (`gcloud compute addresses create "$IP_NAME" --project="$PROJ_ID" --region="$REGION" --addresses="$VM_IP" --network-tier=STANDARD --quiet`) and verify zero unattached addresses exist.
 
 ---
 
-## Step 4 — Clash YAML, Cloud Run Subscription & L2/L3/L4 Guards
+## Step 4 — Split Cloud Run Services (`vpn-sub` & `vpn-guard`), Providers & L2/L3/L4
 
-### `[4/5]` Upload Clash YAML, Deploy Cloud Run & Wire L2/L3/L4
-1. Generate a 256-bit subscription token via `SUB_TOKEN=$(python3 -c "import secrets; print(secrets.token_hex(32))")` (never pass `SUB_TOKEN` on CLI flags where it lands in shell history; only write it into the temporary `chmod 600` `--env-vars-file`).
-2. Render `assets/clash-profile.template.yaml` (substituting `__NODE_NAME__`, `__STATIC_IP__`, `__UUID__`, `__SERVERNAME__`, `__PUBLIC_KEY__`, `__SHORT_ID__`, preserving quotes around `short-id`), save a local offline copy (`~/${PROFILE_FILE}`, `chmod 600`), and upload to `gs://${BUCKET}/${PROFILE_FILE}`.
-3. Follow [references/billing-guard-and-l2-l4.md](references/billing-guard-and-l2-l4.md) to execute:
-   - Create `vpn-sub-reader` (`roles/storage.objectViewer` on bucket + project-only `roles/billing.projectManager`) and `vpn-guard-invoker`.
-   - Deploy `assets/cloudrun-sub/` using a `chmod 600` temp `--env-vars-file` (deleted immediately), `--execution-environment=gen1`, `--max-instances=1`, `--memory=128Mi`, then set `GUARD_AUDIENCE=${SERVICE_URL}`.
-   - Wire **L2**: Pub/Sub topic + OIDC push subscription (`/_internal/billing-guard`, `--ack-deadline=60`) + `1` USD-eq. `include-all-credits` net-spend budget + tier `exclude-all-credits` gross budget in the billing account's currency; record both budget IDs in `deploy-state.json`.
-   - Wire **L3**: If `CREDIT_EXPIRE_DATE` is set (validate `YYYY-MM-DD` ISO format first), create the Cloud Scheduler daily job (`/_internal/expiry-check`, OIDC; check 3-free-job account quota first).
-   - Wire **L4**: Artifact Registry `cloud-run-source-deploy` cleanup policy (`keepCount: 1`) + Cloud Logging `_Default` sink exclusion for `vpn-sub` request logs.
-4. Construct:
-   - `FULL_SUB_URL="${SERVICE_URL}/${SUB_TOKEN}/${PROFILE_FILE}"`
-   - `VLESS_URI="vless://${UUID}@${STATIC_IP}:443?encryption=none&flow=xtls-rprx-vision&security=reality&sni=${SERVERNAME}&fp=chrome&pbk=${PUBLIC_KEY}&sid=${SHORT_ID}&type=tcp#${NODE_NAME_URLENCODED}"`
+### `[4/5]` Deploy Read-Only `vpn-sub`, Private `vpn-guard` & Render Mihomo Profiles
+Follow [references/billing-guard-and-l2-l4.md](references/billing-guard-and-l2-l4.md) to execute:
+1. Generate a 256-bit `SUB_TOKEN` via Python (only written to a temporary `0600` `--env-vars-file`, deleted immediately after deploy; never on CLI flags).
+2. Deploy **`vpn-sub`** (`assets/cloudrun-sub/`, public `--allow-unauthenticated`, `vpn-sub-reader` SA holding **ONLY** `roles/storage.objectViewer` on `gs://$BUCKET`, `gen1`, `--max-instances=1`, `--memory=128Mi`, `STATE_OBJECTS=state-primary.json,state-backup.json` or `state.json`, `CACHE_TTL_SEC=60`).
+3. Verify whether `SUB_URL` (`https://<vpn-sub-host>`) is reachable via `DIRECT` from the user's real network:
+   - If reachable directly (preferred), render `proxy-providers` with `proxy: DIRECT`; otherwise document the independent fixed-entry fallback and always deliver the self-contained offline YAML containing all verified nodes.
+4. Render `providers.yaml`, remote base `${PROFILE_FILE}`, and offline backup `${OFFLINE_PROFILE_FILE}` (`chmod 600`) using **`assets/render_clash.py`**, and upload `providers.yaml` and `${PROFILE_FILE}` to `gs://$BUCKET/`.
+5. Create L2 budgets (exact `NET_BUDGET_ID` + `GROSS_BUDGET_ID` in billing account currency), record both IDs in `deploy-state.json`, and deploy **private** **`vpn-guard`** (`assets/cloudrun-guard/`, `--no-allow-unauthenticated`, `vpn-guard-sa` holding **ONLY** project-scoped `roles/billing.projectManager`, configured with `EXPECTED_BILLING_ACCOUNT_ID`, `NET_BUDGET_ID`, `GROSS_BUDGET_ID`, `GUARD_INVOKER_SA`, `GUARD_AUDIENCE`, `CREDIT_EXPIRE_DATE`).
+6. Wire L2 Pub/Sub OIDC push (`roles/run.invoker` on `vpn-guard` for `vpn-guard-invoker`), L3 Cloud Scheduler daily OIDC check (after verifying 3-free-job quota), L4 Artifact Registry cleanup (`keepCount: 1`) + Cloud Logging `_Default` sink exclusion for `vpn-sub` request logs, and remove the legacy `roles/editor` binding from `${PROJ_NUM}-compute@developer.gserviceaccount.com` once both Cloud Run services are deployed (keeping `roles/run.builder` only).
 
 ---
 
 ## Step 5 — End-to-End Verification & Concise Delivery
 
-### `[5/5]` Verify Every Layer Before Handing Over
-Use Python (`urllib.request` and `ssl`) for local HTTP/TLS verification so checks work identically on Windows PowerShell (where `curl` aliases `Invoke-WebRequest` and `openssl` may be absent), macOS, and Linux:
-1. **Cloud Run & L2/L3/L4**:
-   - Wrong path -> `404`; unauthenticated `POST /_internal/billing-guard` & `/_internal/expiry-check` -> `403`; `FULL_SUB_URL` -> `200` with `Subscription-Userinfo`.
-   - **L2 positive OIDC check**: publish one harmless `costAmount: 0.0` message to `vpn-billing-alerts` (via `--flags-file` JSON on Windows/cross-platform; see [billing-guard-and-l2-l4.md](references/billing-guard-and-l2-l4.md)) and confirm `billing-guard noop` appears in Cloud Run logs (verifies Pub/Sub -> OIDC -> Cloud Run without unlinking).
-   - **L3 positive OIDC check** (when `CREDIT_EXPIRE_DATE` is set and outside buffer window): run `gcloud scheduler jobs run vpn-credit-expiry-check` and confirm HTTP `200` in Cloud Scheduler logs.
-   - **L4 log exclusion check**: verify `run.googleapis.com/requests` for `vpn-sub` is not written to `_Default` logs.
-2. **Reality TLS**: verify TLS 1.3 handshake to `<STATIC_IP>:443` with SNI `<SERVERNAME>` via Python `ssl.create_default_context().wrap_socket(...)` (or `openssl s_client`) — proves TLS camouflage path only; actual VLESS authentication is verified below.
-3. **Live Split-Routing Test & Local Client Detection** (check for local `Clash Verge Rev` / `FlClash` / `Mihomo Party` / `mihomo` — e.g. `/Applications/Clash Verge.app/Contents/MacOS/verge-mihomo` on macOS, `%ProgramFiles%\Clash Verge\verge-mihomo.exe` or `%LOCALAPPDATA%\Programs\Clash Verge\verge-mihomo.exe` on Windows, or `mihomo` on `PATH`):
-   - If a local `mihomo` / `verge-mihomo` binary is found: use an **isolated temp `-d` directory** (copy geodata with Python `shutil.copy2` rather than symlinks so Windows works without Admin) and unused port (e.g. `17890`) to validate (`-t -d <tmp> -f <fetched.yaml>`) and run the fetched YAML; confirm geodata loaded without empty-db warnings.
-   - Verify `https://www.google.com/generate_204` -> HTTP `204` via **Proxy**, `https://api.ipify.org` -> returns `<STATIC_IP>`, and `https://www.baidu.com/`, `https://www.bilibili.com/`, `https://www.qq.com/` -> match `GeoSite(cn)` and route **DIRECT** in the test core's own log.
-   - **Host TUN caveat**: If the host already runs a TUN VPN (`dns-hijack: any:53`), do **not** disable the user's VPN; bind the test config to the physical NIC (`interface-name`) if feasible, or explicitly report that kernel `DIRECT` routing passed while physical UDP-53-blocked egress was not isolated.
-   - If **no** local Mihomo client is found, note that live client split-routing was skipped and include the official install hint in User Delivery below (do not auto-install GUI apps unless the user asks).
+### `[5/5]` Verify Every Layer Before Handover
+Run cross-platform Python checks (`urllib.request` / `ssl`):
+1. **Split Cloud Run & L2/L3/L4**:
+   - `vpn-sub`: wrong path -> `404`; valid profile & `providers.yaml` URLs -> `200` with `ETag` and `Subscription-Userinfo`; repeat with `If-None-Match` -> `304`.
+   - `vpn-guard`: unauthenticated `POST /_internal/billing-guard` & `/_internal/expiry-check` -> `401`/`403` at IAM layer.
+   - **L2 positive OIDC test**: publish a harmless `costAmount: 0.0` message with `billingAccountId`, `budgetId`, and current `costIntervalStart` via `--flags-file` JSON and confirm `billing-guard noop` in `vpn-guard` logs.
+   - **L3 positive OIDC test** (when outside buffer window): trigger `vpn-credit-expiry-check` and confirm HTTP `200` noop.
+   - **L4 hygiene check**: confirm `vpn-sub` request logs are excluded, bucket soft delete is `0`, and zero unattached static IPs exist.
+2. **Local Mihomo Core Verification (when `verge-mihomo` / `mihomo` is installed locally)**:
+   - Record the **exact client app version & Mihomo core version** tested (`mihomo -v`).
+   - Validate and boot the rendered offline & remote YAML in an isolated temp `-d` directory on an unused port (e.g. `17890`).
+   - Verify `https://www.google.com/generate_204` -> `204` via **Primary** (and **Backup** in dual-region), `https://api.ipify.org` returns the expected VM IP, and `www.baidu.com` / `www.bilibili.com` route **DIRECT**.
+   - If optional single-UDP-port Hysteria 2 was enabled, test both valid SHA-256 `fingerprint` (succeeds) and wrong fingerprint (fails closed).
+   - If no local Mihomo binary exists, note that live client verification was skipped and show the 1-line install hint.
 
-### User Delivery (Deliverables + 3-Line Import Guide)
-Present clearly:
-- **Mihomo ≥ 1.19 订阅链接**（`Clash Verge Rev` / `FlClash` / `Mihomo Party`，切勿分享；注意订阅和 YAML 含节点 UUID，泄露后需同时更换 UUID 与 Token）
-- **离线备份 YAML**（`~/${PROFILE_FILE}`，`0600` 权限，供无代理设备首次联网）
-- **原生 `vless://` 链接**（仅作兼容参考；因 Xray v26.9.8+ 强制 `X25519MLKEM768` 而 URI 不含该参数，Stash / Shadowrocket / 旧版 v2rayN 未实测兼容，优先使用上方 Mihomo 订阅）
-- **核心参数与防护**：项目 ID、地区/网络层、IP（需可用 IPv4）、月上限 `LIMIT_GIB` + `tc` 限速（约 60s 采样窗口）、L2 净实付自动解绑、L3 到期前自动解绑日期（或注明未配置），并重申解绑可能不可逆删除项目资源。
-- **流量提醒**：规则已对常见国内站点/视频/网盘/系统与游戏更新及常见下载器做尽力直连，并启用服务端 BT 嗅探拦截，但加密 BT 仍可能走流量，大文件下载请保持直连。
-- **彻底销毁（停用零残留）**：删除项目 **并** 删除账号下两条预算（见 [references/troubleshooting-and-ops.md](references/troubleshooting-and-ops.md)）：
-  `gcloud projects delete <PROJECT_ID> --quiet` + `gcloud billing budgets delete <BUDGET_ID> --billing-account=<BILLING_ACCOUNT_ID> --quiet`。
+### User Delivery (Clear Summary + 3-Line Import Guide)
+Present clearly (never leak private keys in logs):
+- **Mihomo 订阅链接**（`https://<vpn-sub>/<SUB_TOKEN>/<PROFILE_FILE>`，内置 `proxy-providers` + `Auto-Failover` 自动容灾，切勿公开分享；泄露需同时更换 `SUB_TOKEN` 与节点凭据）
+- **离线自包含备份 YAML**（`~/${OFFLINE_PROFILE_FILE}`，`0600` 权限，已内置验收通过的主/备节点，无代理设备可直接首次联网）
+- **架构与防护清单**：项目 ID、拓扑（单区/双区）、地区与 IP、预分月上限 `LIMIT_GIB` + `tc` 限速、L2 净/总预算自动解绑、L3 到期前 2 天自动解绑（与本地到期门禁）、实测客户端核心版本与直连验收状态。
+- **日常维护与彻底销毁**：
+  - 节点被封或变慢时，直接对 AI 说 **“帮我一键换 IP”**（按 [troubleshooting-and-ops.md](references/troubleshooting-and-ops.md) 安全验通再回收旧 IP）；
+  - 停用零残留：删除项目 **并** 删除账号下两条预算（见 [troubleshooting-and-ops.md](references/troubleshooting-and-ops.md)）。
 
-If no local Mihomo client was detected, prepend this **1-line install hint** matching the user's OS (and offer to install it for them if they reply yes):
-> 检测到本机尚未安装 Clash 客户端，可先安装官方 **Clash Verge Rev**（macOS：`brew install --cask clash-verge-rev`；Windows：`winget install --id ClashVergeRev.ClashVergeRev -e`；Linux / 手动下载：[GitHub Releases](https://github.com/clash-verge-rev/clash-verge-rev/releases)；Android 推荐 [FlClash](https://github.com/chen08209/FlClash/releases)），如需我帮你直接安装请回“帮我装”。
+If no local Mihomo client was found, prepend 1 line:
+> 检测到本机尚未安装 Mihomo 客户端，推荐安装 **Clash Verge Rev**（macOS：`brew install --cask clash-verge-rev`；Windows：`winget install --id ClashVergeRev.ClashVergeRev -e`；[GitHub Releases](https://github.com/clash-verge-rev/clash-verge-rev/releases)）或 Android **FlClash**，如需我帮你装请回“帮我装”。
 
-Give the user this **3-line** import guide:
-> 1. 打开 Clash Verge Rev / FlClash / Mihomo Party（内核 ≥ 1.19）-> **订阅** -> 粘贴订阅链接 -> 开启**通过代理更新**并导入。
-> 2. 若当前设备尚无代理，先导入本地备份文件 `${PROFILE_FILE}` 联网，再导入订阅链接即可显示实时流量条。
-> 3. 切到 `Proxy` 组验证访问 Google 与百度（分别走代理和直连），切勿公开分享链接。
-
-*Default: do **not** auto-edit Clash Verge Rev `profiles.yaml`. Only if the user explicitly asks, quit Clash Verge first, back up `profiles.yaml` to `profiles.yaml.bak.<timestamp>` (roll back on error), append an independent `type: remote` profile without altering existing ones, and reopen Clash Verge.*
+Finish with this **3-line** import guide:
+> 1. 打开 Clash Verge Rev / FlClash / Mihomo Party -> **订阅** -> 粘贴订阅链接导入（内置 `proxy-providers` 跨客户端自动同步节点）。
+> 2. 若新设备尚无代理或直连拉取失败，先导入本地离线文件 `${OFFLINE_PROFILE_FILE}` 联网，再导入订阅链接。
+> 3. 保持默认 `Proxy -> Auto-Failover` 组验证 Google（代理）与百度（直连）；主节点异常时新连接会自动切换备节点，切勿分享链接。
