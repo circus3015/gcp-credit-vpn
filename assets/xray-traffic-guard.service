@@ -1,0 +1,11 @@
+[Unit]
+Description=VPN Monthly Outbound Traffic Guard (L1 rate limit, hard cap & GCS sync)
+After=network-online.target xray-traffic-guard-boot.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/local/sbin/xray-traffic-guard.py
+StandardOutput=journal
+StandardError=journal

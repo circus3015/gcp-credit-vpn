@@ -1,0 +1,20 @@
+# /etc/xray-traffic-guard/config.env
+# Edit LIMIT_GIB, RATE_LIMIT_MBPS, or CREDIT_EXPIRE_DATE here and run:
+#   sudo /usr/local/sbin/xray-traffic-guard.py --status
+# Never sed-edit /usr/local/sbin/xray-traffic-guard.py directly.
+
+NODE_ROLE=__NODE_ROLE__
+IFACE=__IFACE__
+GCS_BUCKET=__GCS_BUCKET__
+STATE_OBJECT=__STATE_OBJECT__
+LIMIT_GIB=__LIMIT_GIB__
+RATE_LIMIT_MBPS=__RATE_LIMIT_MBPS__
+TCP_PORTS=__TCP_PORTS__
+UDP_PORTS=__UDP_PORTS__
+PROXY_SERVICES=__PROXY_SERVICES__
+CREDIT_EXPIRE_DATE=__CREDIT_EXPIRE_DATE__
+EXPIRY_BUFFER_DAYS=2
+GCS_SYNC_INTERVAL_SEC=300
+STATE_FILE=/var/lib/xray-traffic-guard/state.json
+INIT_MARKER=/var/lib/xray-traffic-guard/.initialized
+LOCK_FILE=/run/xray-traffic-guard.lock

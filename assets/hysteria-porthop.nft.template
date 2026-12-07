@@ -1,0 +1,6 @@
+# Stateless UDP port-hopping DNAT for Hysteria 2 (loaded before hysteria-server starts)
+# L1 xray-traffic-guard still drops both __HY2_PORT__ and __HY2_HOP_START__-__HY2_HOP_END__ at priority -150 when capped.
+add table inet hysteria_porthop
+flush table inet hysteria_porthop
+add chain inet hysteria_porthop prerouting { type nat hook prerouting priority dstnat; policy accept; }
+add rule inet hysteria_porthop prerouting udp dport __HY2_HOP_START__-__HY2_HOP_END__ redirect to :__HY2_PORT__
