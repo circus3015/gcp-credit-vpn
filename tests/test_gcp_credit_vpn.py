@@ -29,6 +29,7 @@ sub_app = load_module("cloudrun_sub_app", "assets/cloudrun-sub/app.py")
 guard_app = load_module("cloudrun_guard_app", "assets/cloudrun-guard/app.py")
 render_clash = load_module("render_clash", "assets/render_clash.py")
 repair_ip = load_module("repair_ip", "scripts/repair_ip.py")
+probe_regions = load_module("probe_regions", "scripts/probe_regions.py")
 
 
 class TestL1TrafficGuard(unittest.TestCase):
@@ -167,6 +168,57 @@ class TestL1TrafficGuard(unittest.TestCase):
         state = json.loads(pathlib.Path(cfg["state_file"]).read_text(encoding="utf-8"))
         self.assertTrue(state["capped"])
         self.assertTrue(state["corrupt_recovery"])
+
+    def test_tc_rate_matches_and_skips_redundant_replace(self):
+        cake_out = "qdisc cake 8001: root refcnt 2 bandwidth 150Mbit besteffort flows ack-filter\n"
+        tbf_fq_out = (
+            "qdisc tbf 1: root refcnt 2 rate 150Mbit burst 256Kb lat 50ms\n"
+            "qdisc fq 10: parent 1:1 limit 10000p\n"
+        )
+        bare_tbf_out = "qdisc tbf 1: root refcnt 2 rate 150Mbit burst 256Kb lat 50ms\n"
+
+        self.assertTrue(guard_l1._tc_rate_matches(cake_out, 150))
+        self.assertFalse(guard_l1._tc_rate_matches(cake_out, 80))
+        self.assertTrue(guard_l1._tc_rate_matches(tbf_fq_out, 150))
+        self.assertFalse(guard_l1._tc_rate_matches(bare_tbf_out, 150))
+
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+            return mock.Mock(returncode=0, stdout=cake_out, stderr="")
+
+        with (
+            mock.patch.object(guard_l1, "find_bin", return_value="/usr/sbin/tc"),
+            mock.patch.object(guard_l1.os.path, "exists", return_value=True),
+            mock.patch.object(guard_l1.subprocess, "run", side_effect=fake_run),
+        ):
+            self.assertTrue(guard_l1.ensure_tc_rate_limit("ens4", 150))
+        # Only `tc qdisc show` should run; no destructive `replace` flush!
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][1:3], ["qdisc", "show"])
+
+    def test_tc_falls_back_to_tbf_plus_fq_when_cake_unavailable(self):
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+            if cmd[1:3] == ["qdisc", "show"]:
+                return mock.Mock(returncode=0, stdout="qdisc fq 0: root\n", stderr="")
+            if "cake" in cmd:
+                return mock.Mock(returncode=2, stdout="", stderr="RTNETLINK answers: No such file or directory")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with (
+            mock.patch.object(guard_l1, "find_bin", return_value="/usr/sbin/tc"),
+            mock.patch.object(guard_l1.os.path, "exists", return_value=True),
+            mock.patch.object(guard_l1.subprocess, "run", side_effect=fake_run),
+        ):
+            self.assertTrue(guard_l1.ensure_tc_rate_limit("ens4", 150))
+        self.assertEqual(len(calls), 4)
+        self.assertIn("cake", calls[1])
+        self.assertIn("tbf", calls[2])
+        self.assertIn("fq", calls[3])
 
 
 class TestCloudRunSub(unittest.TestCase):
@@ -355,11 +407,25 @@ class TestRenderClash(unittest.TestCase):
         self.assertIn('down: "80 mbps"', providers_yaml)
         self.assertIn(f'fingerprint: "{"a" * 64}"', providers_yaml)
 
+        self.assertIn("tfo: true", providers_yaml)
+        self.assertIn("fast-open: true", providers_yaml)
+        self.assertIn("disable-mtu-discovery: false", providers_yaml)
+        self.assertIn("unified-delay: true", remote_yaml)
+        self.assertIn("tcp-concurrent: true", remote_yaml)
+        self.assertIn("keep-alive-idle: 15", remote_yaml)
+        self.assertIn("store-fake-ip: true", remote_yaml)
+        self.assertIn("cache-algorithm: arc", remote_yaml)
+        self.assertIn("direct-nameserver-follow-policy: true", remote_yaml)
+        # Keep sniffer disabled by default so fake-ip-filter, Tailscale, LAN & split-horizon DNS never break
+        self.assertNotIn("sniffer:", remote_yaml)
+
         # Default mode: single visible Proxy select group + hidden auto url-test selector
         self.assertIn("proxy-providers:", remote_yaml)
         self.assertIn("proxy: DIRECT", remote_yaml)
         self.assertIn("expected-status: 204", remote_yaml)
-        self.assertIn("interval: 300", remote_yaml)
+        self.assertIn("interval: 60", remote_yaml)
+        self.assertIn("timeout: 2000", remote_yaml)
+        self.assertIn("max-failed-times: 2", remote_yaml)
         self.assertIn("DOMAIN,vpn-sub-example.a.run.app,DIRECT", remote_yaml)
         self.assertIn("IP-CIDR,198.51.100.10/32,DIRECT,no-resolve", remote_yaml)
         self.assertIn("IP-CIDR,203.0.113.20/32,DIRECT,no-resolve", remote_yaml)
@@ -367,7 +433,7 @@ class TestRenderClash(unittest.TestCase):
         self.assertNotIn("Manual-Select", remote_yaml)
         self.assertNotIn("type: fallback", remote_yaml)
         self.assertIn(
-            'proxy-groups:\n  - name: "Proxy"\n    type: select\n    proxies:\n      - "auto"\n    use:\n      - gcp-nodes\n\n  - name: "auto"\n    type: url-test\n    hidden: true\n    url: "https://www.gstatic.com/generate_204"\n    interval: 300\n    tolerance: 50\n    lazy: true\n    use:\n      - gcp-nodes\n\nrules:',
+            'proxy-groups:\n  - name: "Proxy"\n    type: select\n    proxies:\n      - "auto"\n    use:\n      - gcp-nodes\n\n  - name: "auto"\n    type: url-test\n    hidden: true\n    url: "https://www.gstatic.com/generate_204"\n    interval: 60\n    timeout: 2000\n    tolerance: 30\n    expected-status: 204\n    max-failed-times: 2\n    lazy: true\n    use:\n      - gcp-nodes\n\nrules:',
             remote_yaml,
         )
         self.assertIn("GEOSITE,geolocation-!cn,Proxy", remote_yaml)
@@ -379,7 +445,7 @@ class TestRenderClash(unittest.TestCase):
         self.assertIn("GCP-Primary-Reality", offline_yaml)
         self.assertIn("GCP-Backup-US-Reality", offline_yaml)
         self.assertIn(
-            'proxy-groups:\n  - name: "Proxy"\n    type: select\n    proxies:\n      - "auto"\n      - "GCP-Primary-Reality"\n      - "GCP-Primary-HY2"\n      - "GCP-Backup-US-Reality"\n      - REJECT\n\n  - name: "auto"\n    type: url-test\n    hidden: true\n    url: "https://www.gstatic.com/generate_204"\n    interval: 300\n    tolerance: 50\n    lazy: true\n    proxies:\n      - "GCP-Primary-Reality"\n      - "GCP-Primary-HY2"\n      - "GCP-Backup-US-Reality"',
+            'proxy-groups:\n  - name: "Proxy"\n    type: select\n    proxies:\n      - "auto"\n      - "GCP-Primary-Reality"\n      - "GCP-Primary-HY2"\n      - "GCP-Backup-US-Reality"\n      - REJECT\n\n  - name: "auto"\n    type: url-test\n    hidden: true\n    url: "https://www.gstatic.com/generate_204"\n    interval: 60\n    timeout: 2000\n    tolerance: 30\n    expected-status: 204\n    max-failed-times: 2\n    lazy: true\n    proxies:\n      - "GCP-Primary-Reality"\n      - "GCP-Primary-HY2"\n      - "GCP-Backup-US-Reality"',
             offline_yaml,
         )
 
@@ -447,8 +513,31 @@ class TestRenderClash(unittest.TestCase):
             "reject(fe80::/10)",
             "reject(metadata)",
             "reject(suffix:google.internal)",
+            "disablePathMTUDiscovery: false",
+            "mode: 4",
         ):
             self.assertIn(needle, hy2_text)
+
+        # Verify server-side Xray & kernel sysctl performance tuning
+        self.assertEqual(xray_cfg["outbounds"][0]["streamSettings"]["sockopt"]["domainStrategy"], "UseIPv4")
+        self.assertTrue(xray_cfg["inbounds"][0]["streamSettings"]["sockopt"]["tcpFastOpen"])
+        self.assertTrue(xray_cfg["inbounds"][0]["streamSettings"]["sockopt"]["tcpNoDelay"])
+        self.assertEqual(xray_cfg["inbounds"][0]["streamSettings"]["sockopt"]["tcpCongestion"], "bbr")
+        self.assertEqual(xray_cfg["inbounds"][0]["streamSettings"]["realitySettings"]["maxTimeDiff"], 60000)
+        self.assertIn("levels", xray_cfg["policy"])
+
+        sysctl_text = (REPO_ROOT / "assets/99-vpn-net.conf").read_text(encoding="utf-8")
+        for needle in (
+            "net.core.default_qdisc = fq",
+            "net.ipv4.tcp_congestion_control = bbr",
+            "net.ipv4.tcp_slow_start_after_idle = 0",
+            "net.ipv4.tcp_fastopen = 3",
+            "net.ipv4.tcp_mtu_probing = 1",
+            "net.ipv4.tcp_notsent_lowat = 16384",
+            "net.ipv4.tcp_rmem =",
+            "net.ipv4.tcp_wmem =",
+        ):
+            self.assertIn(needle, sysctl_text)
 
 
 class TestRepairIp(unittest.TestCase):
@@ -630,6 +719,46 @@ class TestRepairIp(unittest.TestCase):
         deleted_names = [c[3] for c in calls if c[:3] == ["compute", "addresses", "delete"]]
         self.assertEqual(len(deleted_names), 1)
         self.assertNotIn("vpn-primary-ip-old", deleted_names)
+
+    def test_evaluate_probe_samples_rejects_high_loss_and_high_latency(self):
+        ok, detail = repair_ip.evaluate_probe_samples([45.0, 50.0, 52.0, 48.0, 49.0], 5)
+        self.assertTrue(ok)
+        self.assertIn("loss=0.0%", detail)
+
+        # 40% loss -> rejected
+        ok_loss, detail_loss = repair_ip.evaluate_probe_samples([50.0, 55.0, 52.0], 5, max_loss_pct=20.0)
+        self.assertFalse(ok_loss)
+        self.assertIn("high probe loss", detail_loss)
+
+        # High median latency -> rejected
+        ok_lat, detail_lat = repair_ip.evaluate_probe_samples([1800.0, 1900.0, 1850.0, 1820.0, 1810.0], 5)
+        self.assertFalse(ok_lat)
+        self.assertIn("high median latency", detail_lat)
+
+
+class TestProbeRegions(unittest.TestCase):
+    def test_rank_regions_prefers_low_loss_and_low_latency(self):
+        fake_regions = (
+            {"region": "asia-east2", "label": "Hong Kong", "url": "https://hk.example"},
+            {"region": "asia-northeast1", "label": "Tokyo", "url": "https://jp.example"},
+            {"region": "asia-southeast1", "label": "Singapore", "url": "https://sg.example"},
+        )
+        # HK has lower RTT when it succeeds, but 50% loss -> Tokyo (0% loss, 70ms) must win!
+        series = {
+            "https://hk.example": iter([50.0, 40.0, None, 42.0, None, 41.0, None]),
+            "https://jp.example": iter([80.0, 70.0, 72.0, 69.0, 71.0, 70.0, 73.0]),
+            "https://sg.example": iter([None, None, None, None, None, None, None]),
+        }
+
+        ranked = probe_regions.rank_regions(
+            regions=fake_regions,
+            samples=6,
+            probe_fn=lambda url, timeout: next(series[url]),
+        )
+        self.assertEqual([r["region"] for r in ranked], ["asia-northeast1", "asia-east2", "asia-southeast1"])
+        self.assertEqual(ranked[0]["loss_pct"], 0.0)
+        self.assertEqual(ranked[1]["loss_pct"], 50.0)
+        self.assertFalse(ranked[2]["reachable"])
 
 
 if __name__ == "__main__":

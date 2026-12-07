@@ -6,6 +6,14 @@ allow-lan: false
 mode: rule
 ipv6: false
 log-level: info
+unified-delay: true
+tcp-concurrent: true
+keep-alive-idle: 15
+keep-alive-interval: 15
+
+profile:
+  store-selected: true
+  store-fake-ip: true
 
 # MetaCubeX geodata via a Mainland-China-accessible jsDelivr mirror.
 # Clients such as Clash Verge Rev ship with bundled geodata; others fetch it directly on first start.
@@ -20,6 +28,7 @@ geox-url:
 dns:
   enable: true
   ipv6: false
+  cache-algorithm: arc
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.1/16
   respect-rules: true
@@ -31,12 +40,16 @@ dns:
     - 119.29.29.29
   proxy-server-nameserver:
     - https://223.5.5.5/dns-query
+    - https://223.6.6.6/dns-query
     - https://doh.pub/dns-query
   direct-nameserver:
     - https://223.5.5.5/dns-query
+    - https://223.6.6.6/dns-query
     - https://doh.pub/dns-query
+  direct-nameserver-follow-policy: true
   nameserver:
     - https://223.5.5.5/dns-query
+    - https://223.6.6.6/dns-query
     - https://doh.pub/dns-query
   # Dual-vendor CN DoH (AliDNS IP + DNSPod official domain) avoids UDP 53 dependency and single-vendor
   # rate limiting; private/captive-portal domains use local OS DNS; overseas domains resolve via Proxy DoH.

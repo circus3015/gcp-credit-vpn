@@ -1,4 +1,4 @@
-# Optional Hysteria 2 server config (primary node; paired with nftables UDP port hopping)
+# Hysteria 2 server config (paired with nftables UDP port hopping; deployable on primary & backup VMs)
 # Render port, auth password, obfs password, and conservative bandwidth cap via Python during deployment.
 
 listen: :__HY2_PORT__
@@ -22,6 +22,23 @@ bandwidth:
 
 # Allow Brutal congestion control up to the conservative server bandwidth cap above.
 ignoreClientBandwidth: false
+
+# Tuned QUIC receive windows & PMTUD for high-RTT/lossy links on 1 GB RAM e2-micro
+quic:
+  initStreamReceiveWindow: 4194304
+  maxStreamReceiveWindow: 8388608
+  initConnReceiveWindow: 10485760
+  maxConnReceiveWindow: 20971520
+  maxIdleTimeout: 30s
+  maxIncomingStreams: 256
+  disablePathMTUDiscovery: false
+
+# Prefer IPv4 on default IPv4-only GCP VPCs to avoid AAAA lookup/connect stalls
+outbounds:
+  - name: direct
+    type: direct
+    direct:
+      mode: 4
 
 acl:
   inline:

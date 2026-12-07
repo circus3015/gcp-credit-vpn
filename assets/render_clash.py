@@ -33,6 +33,7 @@ def render_node_block(node: dict) -> list[str]:
             "    network: tcp",
             "    tls: true",
             "    udp: true",
+            "    tfo: true",
             "    flow: xtls-rprx-vision",
             f"    servername: {node['servername']}",
             "    reality-opts:",
@@ -61,6 +62,8 @@ def render_node_block(node: dict) -> list[str]:
                 f"    sni: {node.get('sni', server)}",
                 "    skip-cert-verify: false",
                 f"    fingerprint: {yaml_quote(node['fingerprint'])}",
+                "    fast-open: true",
+                "    disable-mtu-discovery: false",
                 "    alpn:",
                 "      - h3",
             ]
@@ -96,7 +99,7 @@ def render_remote_providers_section(
     providers_url: str,
     interval: int = 3600,
     provider_proxy: str = "DIRECT",
-    health_check_interval: int = 300,
+    health_check_interval: int = 60,
 ) -> str:
     lines = [
         "proxy-providers:",
@@ -110,7 +113,7 @@ def render_remote_providers_section(
         "      enable: true",
         '      url: "https://www.gstatic.com/generate_204"',
         f"      interval: {int(health_check_interval)}",
-        "      timeout: 3000",
+        "      timeout: 2000",
         "      expected-status: 204",
         "      lazy: true",
     ]
@@ -138,8 +141,11 @@ def render_proxy_groups_section(
                     "    type: url-test",
                     "    hidden: true",
                     '    url: "https://www.gstatic.com/generate_204"',
-                    "    interval: 300",
-                    "    tolerance: 50",
+                    "    interval: 60",
+                    "    timeout: 2000",
+                    "    tolerance: 30",
+                    "    expected-status: 204",
+                    "    max-failed-times: 2",
                     "    lazy: true",
                     "    use:",
                     "      - gcp-nodes",
@@ -160,8 +166,11 @@ def render_proxy_groups_section(
                 "    type: url-test",
                 "    hidden: true",
                 '    url: "https://www.gstatic.com/generate_204"',
-                "    interval: 300",
-                "    tolerance: 50",
+                "    interval: 60",
+                "    timeout: 2000",
+                "    tolerance: 30",
+                "    expected-status: 204",
+                "    max-failed-times: 2",
                 "    lazy: true",
                 "    proxies:",
                 node_names_lines,
@@ -188,8 +197,9 @@ def render_proxy_groups_section(
             "    type: fallback",
             '    url: "https://www.gstatic.com/generate_204"',
             "    interval: 60",
-            "    timeout: 3000",
+            "    timeout: 2000",
             "    expected-status: 204",
+            "    max-failed-times: 2",
             "    lazy: true",
             source_block,
             "",
@@ -228,7 +238,7 @@ def render_all(
         providers_template, "__PROVIDERS_PROXIES_BLOCK__", proxies_block
     )
 
-    health_interval = 60 if enable_failover else 300
+    health_interval = 60
     remote_profile = replace_exact_once(profile_template, "__SUB_HOST__", sub_host)
     remote_profile = replace_exact_once(remote_profile, "__VM_BYPASS_RULES__", vm_bypass)
     remote_profile = replace_exact_once(

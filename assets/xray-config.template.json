@@ -2,6 +2,17 @@
   "log": {
     "loglevel": "warning"
   },
+  "policy": {
+    "levels": {
+      "0": {
+        "handshake": 6,
+        "connIdle": 300,
+        "uplinkOnly": 2,
+        "downlinkOnly": 5,
+        "bufferSize": 4
+      }
+    }
+  },
   "inbounds": [
     {
       "tag": "vless-reality",
@@ -30,7 +41,14 @@
           "privateKey": "__PRIVATE_KEY__",
           "shortIds": [
             "__SHORT_ID__"
-          ]
+          ],
+          "maxTimeDiff": 60000
+        },
+        "sockopt": {
+          "tcpFastOpen": true,
+          "tcpKeepAliveIdle": 300,
+          "tcpNoDelay": true,
+          "tcpCongestion": "bbr"
         }
       },
       "sniffing": {
@@ -47,7 +65,15 @@
   "outbounds": [
     {
       "tag": "direct",
-      "protocol": "freedom"
+      "protocol": "freedom",
+      "streamSettings": {
+        "sockopt": {
+          "domainStrategy": "UseIPv4",
+          "tcpFastOpen": true,
+          "tcpKeepAliveIdle": 300,
+          "tcpNoDelay": true
+        }
+      }
     },
     {
       "tag": "block",

@@ -6,10 +6,10 @@ Turn Google Cloud credits (Google AI Pro / Ultra monthly credits or the `$300` F
 
 ## Highlights
 
-- **Anti-Blocking & Speed**: Benchmarks Hong Kong, Tokyo, Taiwan, and Singapore from your real network to pick the fastest primary region, verifies clean IPs before promoting to static IPs, and auto-probes UDP to enable port-hopping Hysteria 2 with conservative Brutal congestion control; `$40+` pairs Asia primary with an Always Free US-West backup, plus one-click Blue-Green IP repair.
+- **Anti-Blocking & Performance ($0 Extra Cost)**: Ships a direct region quality prober ranking Hong Kong, Tokyo, Taiwan, Singapore, and Seoul by **packet loss, median/p95 RTT, and jitter**, gates candidate IPs with multi-sample quality checks before promoting to static IPs, and tunes every VM with **CAKE/FQ anti-bufferbloat queuing** (zero 60s queue flushes), full Linux BBR/TCP/UDP kernel tuning, and systemd OOM/priority hardening; auto-probes UDP to run port-hopping Hysteria 2 with conservative Brutal CC on **all nodes** (`$40+` delivers 4-path Asia primary + Always Free US-West backup redundancy across TCP/UDP), plus one-click Blue-Green IP repair.
 - **Stay Inside Credits**: Uses Standard Tier (`200 GiB/mo` free egress) with strict pre-deployment cost admission and four-layer safeguards (boot-gated VM `tc` + 60s hard cutoff, net/gross budget auto-unlink, credit-expiry auto-unlink, and GCS `soft-delete=0d` + log hygiene).
 - **Cloud Security by Default**: Isolated GCP project, zero static SA keys, split public read-only subscription (`vpn-sub`) vs. private billing guard (`vpn-guard`), IAP-only SSH, Shielded VM with auto security updates, and proxy-level blocking of private networks, GCP metadata (anti-SSRF), and BitTorrent.
-- **Cross-Client Delivery**: Delivers a Mihomo `proxy-providers` subscription URL (works across Clash Verge Rev, FlClash, and Mihomo Party; single `Proxy` group with built-in `auto` fastest-node selector) plus an offline backup YAML with China split-routing.
+- **Cross-Client Delivery**: Delivers a Mihomo `proxy-providers` subscription URL (works across Clash Verge Rev, FlClash, and Mihomo Party; single `Proxy` group with 60s `lazy` `auto` failover, `unified-delay`, `tcp-concurrent`, and NAT keep-alive) plus an offline backup YAML with China split-routing that stays compatible with custom extend scripts and split-horizon DNS.
 
 ## Usage
 

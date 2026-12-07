@@ -34,7 +34,7 @@ Run the bundled stdlib helper to execute the Blue-Green IP swap below end-to-end
 # Repairs the primary node by default (use --role backup or --vm <VM_NAME> for other nodes)
 python3 scripts/repair_ip.py
 ```
-The script automatically detects whether `gcloud` needs a local proxy, reserves a fresh `STANDARD` Static IP before touching the VM, performs Blue-Green access-config swap on `STANDARD` tier, verifies end-to-end reachability directly from your network (via isolated local Mihomo `generate_204` if installed, or direct TLS 1.3 handshake fallback), updates `providers.yaml` (with GCS `--if-generation-match`) and your local offline YAML, releases the old IP immediately (asserting zero unattached `RESERVED` IPs remain), and rolls back automatically if all attempts fail.
+The script automatically detects whether `gcloud` needs a local proxy, reserves a fresh `STANDARD` Static IP before touching the VM, performs Blue-Green access-config swap on `STANDARD` tier, runs a multi-sample (5x) reachability/loss/latency check directly from your network (via isolated local Mihomo `generate_204` if installed, or direct TLS 1.3 handshake fallback, rejecting high-loss/degraded IPs), updates `providers.yaml` (with GCS `--if-generation-match`) and your local offline YAML, releases the old IP immediately (asserting zero unattached `RESERVED` IPs remain), and rolls back automatically if all attempts fail.
 
 ### Manual Step-by-Step Reference (for auditing or custom overrides)
 
@@ -123,10 +123,10 @@ Check latest stable releases (`XTLS/Xray-core`, `XTLS/Xray-install` commit SHA, 
 
 ## Day-2 Routine Operations
 
-### Check monthly traffic usage on a VM (read-only)
+### Check monthly traffic usage & CAKE/FQ qdisc health on a VM (read-only)
 ```bash
 gcloud compute ssh <VM_NAME> --zone=<ZONE> --project=<PROJECT_ID> --tunnel-through-iap \
-  --command='sudo /usr/local/sbin/xray-traffic-guard.py --check-only'
+  --command='sudo /usr/local/sbin/xray-traffic-guard.py --check-only && sudo /usr/sbin/tc -s qdisc show dev ens4'
 ```
 
 ### Change monthly traffic cap (`LIMIT_GIB`) or rate limit (`RATE_LIMIT_MBPS`)

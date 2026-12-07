@@ -428,14 +428,48 @@ def flush_udp_conntrack(udp_ports: list) -> None:
             )
 
 
+def _tc_rate_matches(qdisc_output: str, rate_limit_mbps: int) -> bool:
+    """Check whether tc qdisc output already enforces the exact rate with CAKE or TBF+FQ."""
+    lower = (qdisc_output or "").lower()
+    target_mbit = f"{rate_limit_mbps}mbit"
+    target_kbit = f"{rate_limit_mbps * 1000}kbit"
+    has_cake = "qdisc cake " in lower and (
+        f"bandwidth {target_mbit}" in lower or f"bandwidth {target_kbit}" in lower
+    )
+    if has_cake:
+        return True
+    has_tbf = "qdisc tbf " in lower and (
+        f"rate {target_mbit}" in lower or f"rate {target_kbit}" in lower
+    )
+    has_fq_child = "qdisc fq " in lower and "parent 1:1" in lower
+    return has_tbf and has_fq_child
+
+
 def ensure_tc_rate_limit(iface: str, rate_limit_mbps: int) -> bool:
+    """Enforce outbound rate limit using CAKE (or TBF+FQ fallback) without 60s queue flushes.
+
+    Skips `tc qdisc replace` when the expected qdisc and rate are already attached so
+    the 60s guard timer never flushes in-flight packets or resets AQM/BBR pacing state.
+    """
     if rate_limit_mbps <= 0:
         return True
     tc = find_bin("tc", "/usr/sbin/tc")
     if not os.path.exists(tc):
         print("[xray-traffic-guard] warning: tc binary not found", file=sys.stderr)
         return False
-    res = subprocess.run(
+
+    show_res = subprocess.run(
+        [tc, "qdisc", "show", "dev", iface],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if show_res.returncode == 0 and _tc_rate_matches(show_res.stdout, rate_limit_mbps):
+        return True
+
+    # Prefer CAKE: exact bandwidth cap + CoDel AQM + per-flow fair queuing + ACK filtering
+    # (prevents Brutal UDP / bulk downloads from starving interactive TLS/TCP handshakes).
+    cake_res = subprocess.run(
         [
             tc,
             "qdisc",
@@ -443,6 +477,31 @@ def ensure_tc_rate_limit(iface: str, rate_limit_mbps: int) -> bool:
             "dev",
             iface,
             "root",
+            "cake",
+            "bandwidth",
+            f"{rate_limit_mbps}mbit",
+            "besteffort",
+            "flows",
+            "ack-filter",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if cake_res.returncode == 0:
+        return True
+
+    # Fallback when sch_cake is unavailable: TBF rate cap with FQ child qdisc so BBR pacing stays active.
+    tbf_res = subprocess.run(
+        [
+            tc,
+            "qdisc",
+            "replace",
+            "dev",
+            iface,
+            "root",
+            "handle",
+            "1:",
             "tbf",
             "rate",
             f"{rate_limit_mbps}mbit",
@@ -455,9 +514,21 @@ def ensure_tc_rate_limit(iface: str, rate_limit_mbps: int) -> bool:
         text=True,
         check=False,
     )
-    if res.returncode != 0:
-        print(f"[xray-traffic-guard] tc warning: {res.stderr.strip()}", file=sys.stderr)
+    if tbf_res.returncode != 0:
+        print(
+            f"[xray-traffic-guard] tc warning (cake: {cake_res.stderr.strip()}; tbf: {tbf_res.stderr.strip()})",
+            file=sys.stderr,
+        )
         return False
+
+    fq_res = subprocess.run(
+        [tc, "qdisc", "replace", "dev", iface, "parent", "1:1", "handle", "10:", "fq"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if fq_res.returncode != 0:
+        print(f"[xray-traffic-guard] tc fq child warning: {fq_res.stderr.strip()}", file=sys.stderr)
     return True
 
 

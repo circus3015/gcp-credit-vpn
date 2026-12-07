@@ -1,13 +1,13 @@
 ---
 name: gcp-credit-vpn
-description: Explicit-invocation only (/gcp-credit-vpn or $gcp-credit-vpn); do not auto-invoke. Guide any user through turning Google Cloud credits ($10/$40/$100/mo or $300 Free Trial) into a cost-guarded, resilient VLESS + Reality VPN (dual-region primary + backup on $40+, single-region on $10) with auto-probed UDP port-hopping Hysteria 2, strict four-layer anti-overcharge safeguards, China split-routing, and cross-client Mihomo proxy-providers (single flat Proxy select group) + offline YAML delivery.
+description: Explicit-invocation only (/gcp-credit-vpn or $gcp-credit-vpn); do not auto-invoke. Guide any user through turning Google Cloud credits ($10/$40/$100/mo or $300 Free Trial) into a cost-guarded, ultra-resilient VLESS + Reality VPN (dual-region primary + backup on $40+, single-region on $10) with auto-probed UDP port-hopping Hysteria 2 on all nodes, CAKE/FQ anti-bufferbloat queuing, kernel TCP/UDP tuning, strict four-layer anti-overcharge safeguards, China split-routing, and cross-client Mihomo proxy-providers (single flat Proxy select group with 60s active failover) + offline YAML delivery.
 user-invocable: true
 disable-model-invocation: true
 ---
 
 # GCP Credit VPN Autopilot
 
-Turn Google Cloud promotional credits into a personal, resilient **VLESS + Reality** VPN (with **dual-region primary + backup on `$40+`**, **auto-probed UDP port-hopping Hysteria 2 with conservative Brutal CC** on the primary node for evening-peak packet-loss resistance, and **strict four-layer anti-overcharge safeguards**) using **Standard Tier** networking — zero custom domain or third-party account required (`gcloud auth login` only). Clash/Mihomo profiles expose a **single visible `Proxy` (`select`) group** containing **`auto`** (a hidden `url-test` selector that automatically picks the fastest live node) plus every individual node for one-click manual selection.
+Turn Google Cloud promotional credits into a personal, ultra-resilient **VLESS + Reality** VPN (with **dual-region primary + backup on `$40+`**, **auto-probed UDP port-hopping Hysteria 2 with conservative Brutal CC** on every node for evening-peak packet-loss resistance, **CAKE/FQ anti-bufferbloat traffic shaping + full Linux TCP/UDP kernel tuning**, and **strict four-layer anti-overcharge safeguards**) using **Standard Tier** networking — zero custom domain or third-party account required (`gcloud auth login` only). Clash/Mihomo profiles expose a **single visible `Proxy` (`select`) group** containing **`auto`** (a hidden `url-test` selector with `unified-delay`, `tcp-concurrent`, and 60s `lazy` failover) plus every individual node for one-click manual selection.
 
 ## Core Principles
 
@@ -57,8 +57,8 @@ No public GCP API exposes live promotional credit balances or expiration dates, 
    - `gcloud billing accounts list` (auto-select if only one `OPEN` account; ask in 1 line only if multiple `OPEN` accounts exist).
    - Read currency: `gcloud billing accounts describe "$BILLING_ACCOUNT_ID" --format="value(currencyCode)"` (default `USD`; convert budget amounts to integer currency units before creating budgets).
    - `gcloud billing projects list --billing-account="$BILLING_ACCOUNT_ID"` to detect sibling projects competing for Always Free `e2-micro`, the account-wide **200 GiB/mo** Standard Tier free egress, and the 3 free Cloud Scheduler jobs.
-4. **Live Asia Region Latency Probe (for `$40+` / `$300` tiers)**:
-   - Measure direct reachability and TTFB from the user's real network (bypassing `HTTPS_PROXY` when no host TUN forces tunneling) toward Google Cloud Standard endpoints in **`asia-east2` (香港)**, **`asia-northeast1` (东京)**, **`asia-east1` (台湾)**, and **`asia-southeast1` (新加坡)** (e.g., via official GCP region ping endpoints or small test probes) so the primary region is chosen empirically for the user's ISP instead of guessing.
+4. **Live Asia Region Quality Probe (for `$40+` / `$300` tiers)**:
+   - Run `python3 scripts/probe_regions.py --asia-only` (bypasses `HTTP(S)_PROXY` to measure direct reachability, loss %, median/p95 RTT, and jitter across `asia-east2` HK, `asia-northeast1` Tokyo, `asia-east1` Taiwan, `asia-southeast1` Singapore, and `asia-northeast3` Seoul) so the primary region is chosen empirically by lowest composite latency/jitter/loss score for the user's ISP instead of guessing.
 
 ### Cost Admission & Topology Matrix (Default: `Standard` Tier + `On-Demand`)
 
@@ -74,7 +74,7 @@ No public GCP API exposes live promotional credit balances or expiration dates, 
 - **Hard Admission Rules (never bypass)**:
   - **`$10/mo`**: If sibling projects already consume the account's Always Free `e2-micro` (`~$9.95/mo` for 1 paid VM + IP alone before disk/control plane), **stop and refuse deployment** rather than risking overcharge. Never deploy 2 VMs on `$10/mo`.
   - **`$40/mo` with sibling projects (assume 0 free VM + 0 free egress)**: Fixed 2-VM cost is `~$22–$23/mo`. Pre-split quotas **must** stay ≤ `80 GiB` primary + `20 GiB` backup (`100 × $0.085 = $8.50`, plus worst-case 60s overshoot `~1.6 GiB` and `$3` buffer ≈ `$34.50 < $36`). If the user wants higher quota on a shared `$40/mo` account, downgrade to single-region Standard.
-  - **Auto-probed Hysteria 2 with UDP port hopping + conservative Brutal CC (primary node only)**: Deployed automatically alongside Reality on the primary node when UDP is reachable from the user's network (uses a compact 50-port `nftables` DNAT hop range `20000-20049`, SHA-256 cert pinning, `ignoreClientBandwidth: false`, and a conservative cap `min(int(RATE_LIMIT_MBPS * 0.8), 100) mbps` on 0.25-vCPU `e2-micro`; automatically skipped if UDP is blocked on the user's network).
+  - **Auto-probed Hysteria 2 with UDP port hopping + conservative Brutal CC (all nodes, `$0` extra cost)**: Deployed automatically alongside Reality on both primary and backup VMs when UDP is reachable from the user's network (uses a compact 50-port `nftables` DNAT hop range `20000-20049`, SHA-256 cert pinning, `ignoreClientBandwidth: false`, IPv4-direct outbound, tuned QUIC buffers, and a conservative cap `min(int(RATE_LIMIT_MBPS * 0.8), 100) mbps` on 0.25-vCPU `e2-micro`; especially effective on `us-west1` backup against trans-Pacific evening-peak packet loss; automatically skipped if UDP is blocked on the user's network).
 
 5. **Present ONE clear plan & explicit choices in 3–4 lines and wait for user confirmation**:
 
@@ -135,7 +135,7 @@ gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" \
 ### `[2/5]` Network Hardening & VM Provisioning (Single or Dual-Region)
 1. **Firewall rules (strictly driven by configured port list)**:
    - Allow ingress TCP `443` for tag `vpn-node` (`allow-vpn-443`).
-   - On the primary node (unless the user explicitly disabled UDP acceleration), allow ingress UDP `<HY2_PORT>` and hop range `20000-20049` for tag `vpn-primary` (`allow-vpn-hy2`). Remove `allow-vpn-hy2` later if the user's network blocks UDP during acceptance.
+   - On all VPN nodes (unless the user explicitly disabled UDP acceleration), allow ingress UDP `<HY2_PORT>` and hop range `20000-20049` for tag `vpn-node` (`allow-vpn-hy2`). Remove `allow-vpn-hy2` later if the user's network blocks UDP during acceptance.
    - Delete `default-allow-rdp` idempotently (`|| true`).
    - Restrict `default-allow-ssh` to GCP IAP (`--source-ranges=35.235.240.0/20`).
 2. **Create VM(s) initially with Shielded VM enabled and a temporary `STANDARD` external IP** (so an unreachable recycled IP can be swapped cheaply before promoting to a reserved Static IP):
@@ -160,7 +160,7 @@ gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" \
 
 ### `[3/5]` OS Hardening, Dynamic Reality Target Selection, Pinned Xray, Auto-Probed HY2 & Boot-Gated L1
 Connect via IAP (`gcloud compute ssh ... --tunnel-through-iap`; on Windows write scripts with `newline="\n"`, copy via `gcloud compute scp --tunnel-through-iap`, and run a single quote-free command):
-1. **Packages, Automatic Security Updates, 1 GB Swap, BBR & Socket Buffers**: install `nftables vnstat iproute2 conntrack unattended-upgrades`, enable automatic Debian security patching (`dpkg-reconfigure -f noninteractive unattended-upgrades`), create 1G `/swapfile` (`chmod 600`, `/etc/fstab`), and apply `/etc/sysctl.d/99-vpn-net.conf` (`fq`, `bbr`, `vm.swappiness=10`, `net.core.rmem_max=16777216`, `net.core.wmem_max=16777216`) with `sudo /usr/sbin/sysctl --system`.
+1. **Packages, Automatic Security Updates, 1 GB Swap & Full Kernel Network Tuning**: install `nftables vnstat iproute2 conntrack unattended-upgrades`, enable automatic Debian security patching (`dpkg-reconfigure -f noninteractive unattended-upgrades`), create 1G `/swapfile` (`chmod 600`, `/etc/fstab`), copy `assets/99-vpn-net.conf` -> `/etc/sysctl.d/99-vpn-net.conf` (`fq`, `bbr`, `tcp_slow_start_after_idle=0`, `tcp_fastopen=3`, `tcp_mtu_probing=1`, `tcp_notsent_lowat=16384`, `tcp_ecn=1`, 16 MB TCP/UDP auto-tuning buffers, CGNAT keepalive, `vm.swappiness=10`), and apply with `sudo /usr/sbin/sysctl --system`.
 2. **Install pinned Xray** (`XTLS/Xray-install` pinned commit SHA + verified Xray `v26.11.9`; download to file first, never pipe `curl | bash`):
    ```bash
    curl -fsSL https://raw.githubusercontent.com/XTLS/Xray-install/9d3ad49a3294d4c1d042f1fb6a16360b4d1befd1/install-release.sh -o /tmp/xray-install.sh
@@ -172,18 +172,18 @@ Connect via IAP (`gcloud compute ssh ... --tunnel-through-iap`; on Windows write
      - Require HTTP `200` (no redirect), HTTP/2 (`ver=2`), TLS 1.3 with X25519, exact SNI/cert match, low regional RTT, and **zero warnings** from `xray run -test`.
      - For dual-region deployments, pick **two distinct targets on different CDNs/upstream providers** for primary and backup.
    - Generate per-VM `UUID`, `x25519` keypair, and 8-byte hex `SHORT_ID`; render `assets/xray-config.template.json` to `/usr/local/etc/xray/config.json` (`root:xray`, `0640`) and verify zero warnings with `sudo /usr/local/bin/xray run -test -config /usr/local/etc/xray/config.json`.
-4. **Auto-probed Hysteria 2 with `nftables` Port Hopping & Conservative Brutal CC (primary node only, unless disabled)**:
+4. **Auto-probed Hysteria 2 with `nftables` Port Hopping & Conservative Brutal CC (all nodes unless disabled)**:
    - Install pinned Hysteria 2 release binary running under a dedicated unprivileged `hysteria` user (with `CAP_NET_BIND_SERVICE` only, never `root` or `CAP_NET_ADMIN`), generate a self-signed ECDSA P-256 cert (`/etc/hysteria/cert.pem`, `/etc/hysteria/key.pem`, `0640` `root:hysteria`), compute its lowercase SHA-256 fingerprint (`openssl x509 -noout -fingerprint -sha256`), render `assets/hysteria2-config.template.yaml` -> `/etc/hysteria/config.yaml` (`__HY2_MAX_MBPS__` = `min(int(RATE_LIMIT_MBPS * 0.8), 100)`), and render `assets/hysteria-porthop.nft.template` (`20000-20049` -> `<HY2_PORT>`) -> `/etc/nftables.d/hysteria-porthop.conf`.
-   - In `/etc/systemd/system/hysteria-server.service.d/10-traffic-guard.conf`, include `ExecStartPre=+/usr/sbin/nft -f /etc/nftables.d/hysteria-porthop.conf` and `ExecStopPost=-+/usr/sbin/nft delete table inet hysteria_porthop`.
+   - In `/etc/systemd/system/hysteria-server.service.d/10-traffic-guard.conf`, include `ExecStartPre=+/usr/sbin/nft -f /etc/nftables.d/hysteria-porthop.conf`, `ExecStopPost=-+/usr/sbin/nft delete table inet hysteria_porthop`, plus the resilience settings below (`Restart=on-failure`, `RestartSec=2s`, `Nice=-5`, `OOMScoreAdjust=-500`, `LimitNOFILE=65536`, `MemoryMax=300M`).
    - Add `hysteria-server` to `PROXY_SERVICES` and `<HY2_PORT>,20000-20049` to `UDP_PORTS` in `/etc/xray-traffic-guard/config.env` so L1 `nftables` (`priority -150`) cuts off both the listen port and the entire hop range when capped.
-   - During step 6 direct acceptance, verify UDP/HY2 reachability from the user's network (if local Mihomo is present, test `GCP-Primary-HY2` with `ports: "20000-20049"`, `hop-interval: 30`, `up`/`down` capped at `__HY2_MAX_MBPS__ mbps`). If the user's network blocks UDP completely, disable `hysteria-server`, remove `/etc/nftables.d/hysteria-porthop.conf`, delete `allow-vpn-hy2`, and omit HY2 from the delivered profile without failing deployment.
-5. **Deploy Boot-Gated L1 Traffic Guard**:
+   - During step 6 direct acceptance, verify UDP/HY2 reachability from the user's network (if local Mihomo is present, test HY2 with `ports: "20000-20049"`, `hop-interval: 30`, `up`/`down` capped at `__HY2_MAX_MBPS__ mbps`). If the user's network blocks UDP completely, disable `hysteria-server`, remove `/etc/nftables.d/hysteria-porthop.conf`, delete `allow-vpn-hy2`, and omit HY2 from the delivered profile without failing deployment.
+5. **Deploy Boot-Gated L1 Traffic Guard (CAKE / TBF+FQ) & Systemd Resilience**:
    - Render `assets/xray-traffic-guard.conf.template` -> `/etc/xray-traffic-guard/config.env` (`NODE_ROLE`, `IFACE`, `GCS_BUCKET`, `STATE_OBJECT`, `LIMIT_GIB`, `RATE_LIMIT_MBPS`, `TCP_PORTS`, `UDP_PORTS`, `PROXY_SERVICES`, `CREDIT_EXPIRE_DATE`).
-   - Install `assets/xray-traffic-guard.py` -> `/usr/local/sbin/xray-traffic-guard.py` (`chmod 755`), plus `xray-traffic-guard-boot.service`, `xray-traffic-guard.service`, and `xray-traffic-guard.timer` -> `/etc/systemd/system/`.
-   - Add systemd drop-in `/etc/systemd/system/xray.service.d/10-traffic-guard.conf` (and same for `hysteria-server.service.d/` when enabled) with `Requires=xray-traffic-guard-boot.service` and `After=xray-traffic-guard-boot.service` so proxies cannot start unless `tc`, durable state, and `CREDIT_EXPIRE_DATE` pass!
+   - Install `assets/xray-traffic-guard.py` -> `/usr/local/sbin/xray-traffic-guard.py` (`chmod 755`, enforces `CAKE` AQM + flow isolation or `TBF+FQ` fallback without resetting the qdisc on every 60s timer tick), plus `xray-traffic-guard-boot.service`, `xray-traffic-guard.service`, and `xray-traffic-guard.timer` -> `/etc/systemd/system/`.
+   - Add systemd drop-in `/etc/systemd/system/xray.service.d/10-traffic-guard.conf` (and same for `hysteria-server.service.d/` when enabled) with `Requires=xray-traffic-guard-boot.service`, `After=xray-traffic-guard-boot.service`, `Restart=on-failure`, `RestartSec=2s`, `StartLimitIntervalSec=60`, `StartLimitBurst=10`, `Nice=-5`, `OOMScoreAdjust=-500`, `LimitNOFILE=65536`, and `MemoryMax=350M` (`300M` for `hysteria-server`) so proxies never start unless L1 passes, stay prioritized over `unattended-upgrades`, and self-heal within 2 seconds.
    - Enable `xray-traffic-guard-boot.service`, `xray-traffic-guard.timer`, and proxy service(s); run `sudo /usr/local/sbin/xray-traffic-guard.py --status` and confirm `GCS Sync OK: True`, `applied=True` for `tc`, and `Capped: False`.
-6. **Direct User-Network Clean-IP Acceptance -> Promote to Static IP**:
-   - Test the VM's temporary IP from the user's real network (bypassing `HTTPS_PROXY` when not behind a forced host TUN): TCP 443 -> TLS 1.3 SNI -> real VLESS Reality auth & `generate_204` via isolated local Mihomo if installed.
+6. **Direct User-Network Clean-IP Quality Acceptance -> Promote to Static IP**:
+   - Test the VM's temporary IP from the user's real network (bypassing `HTTPS_PROXY` when not behind a forced host TUN): multi-sample (5x) TCP 443 -> TLS 1.3 SNI -> real VLESS Reality auth & `generate_204` via isolated local Mihomo if installed, rejecting IPs with >20% probe loss or severe latency degradation.
    - If unreachable from the user's direct network while healthy on the VM itself, swap the temporary `STANDARD` IP (`delete-access-config` + `add-access-config --network-tier=STANDARD`) up to **3 attempts** (stop and report diagnostics if all 3 fail). If a host TUN prevents direct isolation, explicitly record `direct_verified=false` in the report.
    - Once accepted, **promote the working ephemeral IP to a regional `STANDARD` Static IP** (`gcloud compute addresses create "$IP_NAME" --project="$PROJ_ID" --region="$REGION" --addresses="$VM_IP" --network-tier=STANDARD --quiet`) and verify zero unattached addresses exist.
 

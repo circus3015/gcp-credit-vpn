@@ -17,6 +17,7 @@ import pathlib
 import shutil
 import socket
 import ssl
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -156,13 +157,35 @@ def _pick_free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def evaluate_probe_samples(
+    rtts_ms: list[float],
+    total_samples: int,
+    max_loss_pct: float = 20.0,
+    max_median_ms: float = 1500.0,
+) -> tuple[bool, str]:
+    """Evaluate multi-probe latency and loss quality for a candidate IP."""
+    if total_samples <= 0 or not rtts_ms:
+        return False, f"0/{total_samples} probes succeeded (loss=100.0%)"
+    loss_pct = ((total_samples - len(rtts_ms)) / total_samples) * 100.0
+    median_ms = statistics.median(rtts_ms)
+    summary = f"{len(rtts_ms)}/{total_samples} ok (loss={loss_pct:.1f}%, median={median_ms:.0f}ms)"
+    if loss_pct > max_loss_pct:
+        return False, f"high probe loss: {summary}"
+    if median_ms > max_median_ms:
+        return False, f"high median latency: {summary}"
+    return True, summary
+
+
 def verify_candidate_ip_direct(
     candidate_ip: str,
     node_state: dict,
     mihomo_bin: str = "",
     timeout_sec: float = 12.0,
+    samples: int = 5,
+    max_loss_pct: float = 20.0,
+    max_median_ms: float = 1500.0,
 ) -> tuple[bool, str]:
-    """Verify reachability of candidate_ip from the user's direct network (bypassing proxies)."""
+    """Verify reachability, loss, and latency of candidate_ip from the user's direct network."""
     if mihomo_bin:
         test_port = _pick_free_port()
         with tempfile.TemporaryDirectory() as td:
@@ -208,16 +231,35 @@ def verify_candidate_ip_direct(
                     )
                 )
                 last_err = "mihomo startup timeout"
+                # Wait for Mihomo listener & first warm-up 204
+                ready = False
                 while time.monotonic() < deadline:
                     try:
                         with opener.open("https://www.google.com/generate_204", timeout=4.0) as resp:
                             if resp.status == 204:
-                                return True, "mihomo generate_204 -> 204"
+                                ready = True
+                                break
                             last_err = f"unexpected HTTP status {resp.status}"
                     except Exception as exc:
                         last_err = str(exc)
                     time.sleep(0.4)
-                return False, last_err
+                if not ready:
+                    return False, last_err
+
+                # Run steady-state multi-sample quality probe to reject lossy/degraded IPs
+                rtts_ms: list[float] = []
+                for _ in range(samples):
+                    t0 = time.perf_counter()
+                    try:
+                        with opener.open("https://www.google.com/generate_204", timeout=3.0) as resp:
+                            if resp.status == 204:
+                                rtts_ms.append((time.perf_counter() - t0) * 1000.0)
+                    except Exception:
+                        pass
+                ok, detail = evaluate_probe_samples(
+                    rtts_ms, samples, max_loss_pct=max_loss_pct, max_median_ms=max_median_ms
+                )
+                return ok, f"mihomo generate_204 {detail}"
             finally:
                 proc.terminate()
                 try:
@@ -225,18 +267,29 @@ def verify_candidate_ip_direct(
                 except subprocess.TimeoutExpired:
                     proc.kill()
 
-    # Fallback when no local Mihomo binary is installed: direct TCP + TLS 1.3 handshake
+    # Fallback when no local Mihomo binary is installed: multi-sample direct TCP + TLS 1.3 handshake
     port = int(node_state.get("vless_port", 443))
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3
-    try:
-        with socket.create_connection((candidate_ip, port), timeout=timeout_sec) as sock:
-            with ctx.wrap_socket(sock, server_hostname=node_state["servername"]) as ssock:
-                return True, f"TLS 1.3 handshake OK ({ssock.version()})"
-    except Exception as exc:
-        return False, f"direct TLS 1.3 probe failed: {exc}"
+    rtts_ms: list[float] = []
+    last_exc = ""
+    per_probe_timeout = min(4.0, timeout_sec)
+    for _ in range(samples):
+        t0 = time.perf_counter()
+        try:
+            with socket.create_connection((candidate_ip, port), timeout=per_probe_timeout) as sock:
+                with ctx.wrap_socket(sock, server_hostname=node_state["servername"]):
+                    rtts_ms.append((time.perf_counter() - t0) * 1000.0)
+        except Exception as exc:
+            last_exc = str(exc)
+    if not rtts_ms:
+        return False, f"direct TLS 1.3 probe failed: {last_exc}"
+    ok, detail = evaluate_probe_samples(
+        rtts_ms, samples, max_loss_pct=max_loss_pct, max_median_ms=max_median_ms
+    )
+    return ok, f"TLS 1.3 handshake {detail}"
 
 
 def _run_gcloud(args: list[str], env: dict[str, str]) -> str:
