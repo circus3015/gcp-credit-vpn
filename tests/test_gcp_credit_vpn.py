@@ -419,23 +419,19 @@ class TestRenderClash(unittest.TestCase):
         # Keep sniffer disabled by default so fake-ip-filter, Tailscale, LAN & split-horizon DNS never break
         self.assertNotIn("sniffer:", remote_yaml)
 
-        # Default mode: single visible Proxy select group + hidden auto url-test selector
-        self.assertIn("proxy-providers:", remote_yaml)
-        self.assertIn("proxy: DIRECT", remote_yaml)
-        self.assertIn("expected-status: 204", remote_yaml)
-        self.assertIn("interval: 60", remote_yaml)
-        self.assertIn("timeout: 2000", remote_yaml)
-        self.assertIn("max-failed-times: 2", remote_yaml)
-        self.assertIn("DOMAIN,vpn-sub-example.a.run.app,DIRECT", remote_yaml)
+        # Default mode: self-contained remote profile (no proxy-providers deadlock) + single visible Proxy group
+        self.assertNotIn("proxy-providers:", remote_yaml)
+        self.assertNotIn("DOMAIN,vpn-sub-example.a.run.app,DIRECT", remote_yaml)
+        self.assertNotIn("DOMAIN,vpn-sub-example.a.run.app,DIRECT", offline_yaml)
         self.assertIn("IP-CIDR,198.51.100.10/32,DIRECT,no-resolve", remote_yaml)
         self.assertIn("IP-CIDR,203.0.113.20/32,DIRECT,no-resolve", remote_yaml)
         self.assertNotIn("Auto-Failover", remote_yaml)
         self.assertNotIn("Manual-Select", remote_yaml)
         self.assertNotIn("type: fallback", remote_yaml)
-        self.assertIn(
-            'proxy-groups:\n  - name: "Proxy"\n    type: select\n    proxies:\n      - "auto"\n    use:\n      - gcp-nodes\n\n  - name: "auto"\n    type: url-test\n    hidden: true\n    url: "https://www.gstatic.com/generate_204"\n    interval: 60\n    timeout: 2000\n    tolerance: 30\n    expected-status: 204\n    max-failed-times: 2\n    lazy: true\n    use:\n      - gcp-nodes\n\nrules:',
-            remote_yaml,
+        expected_self_contained_groups = (
+            'proxy-groups:\n  - name: "Proxy"\n    type: select\n    proxies:\n      - "auto"\n      - "GCP-Primary-Reality"\n      - "GCP-Primary-HY2"\n      - "GCP-Backup-US-Reality"\n      - REJECT\n\n  - name: "auto"\n    type: url-test\n    hidden: true\n    url: "https://www.gstatic.com/generate_204"\n    interval: 60\n    timeout: 2000\n    tolerance: 30\n    expected-status: 204\n    max-failed-times: 2\n    lazy: true\n    proxies:\n      - "GCP-Primary-Reality"\n      - "GCP-Primary-HY2"\n      - "GCP-Backup-US-Reality"'
         )
+        self.assertIn(f"{expected_self_contained_groups}\n\nrules:", remote_yaml)
         self.assertIn("GEOSITE,geolocation-!cn,Proxy", remote_yaml)
         self.assertIn("MATCH,Proxy", remote_yaml)
 
@@ -444,10 +440,50 @@ class TestRenderClash(unittest.TestCase):
         self.assertNotIn("Manual-Select", offline_yaml)
         self.assertIn("GCP-Primary-Reality", offline_yaml)
         self.assertIn("GCP-Backup-US-Reality", offline_yaml)
-        self.assertIn(
-            'proxy-groups:\n  - name: "Proxy"\n    type: select\n    proxies:\n      - "auto"\n      - "GCP-Primary-Reality"\n      - "GCP-Primary-HY2"\n      - "GCP-Backup-US-Reality"\n      - REJECT\n\n  - name: "auto"\n    type: url-test\n    hidden: true\n    url: "https://www.gstatic.com/generate_204"\n    interval: 60\n    timeout: 2000\n    tolerance: 30\n    expected-status: 204\n    max-failed-times: 2\n    lazy: true\n    proxies:\n      - "GCP-Primary-Reality"\n      - "GCP-Primary-HY2"\n      - "GCP-Backup-US-Reality"',
-            offline_yaml,
+        self.assertIn(expected_self_contained_groups, offline_yaml)
+
+    def test_render_opt_in_proxy_providers_mode(self):
+        profile_tmpl = (REPO_ROOT / "assets/clash-profile.template.yaml").read_text(encoding="utf-8")
+        providers_tmpl = (REPO_ROOT / "assets/clash-providers.template.yaml").read_text(encoding="utf-8")
+        nodes = [
+            {
+                "name": "GCP-Primary-Reality",
+                "type": "vless",
+                "server": "198.51.100.10",
+                "port": 443,
+                "uuid": "11111111-1111-1111-1111-111111111111",
+                "servername": "target-a.example.com",
+                "public_key": "PUBKEY_A",
+                "short_id": "0123abcd4567ef89",
+            },
+        ]
+        _, remote_yaml, offline_yaml = render_clash.render_all(
+            profile_template=profile_tmpl,
+            providers_template=providers_tmpl,
+            nodes=nodes,
+            providers_url="https://vpn-sub-example.a.run.app/tok/providers.yaml",
+            use_providers=True,
         )
+        self.assertIn("proxy-providers:", remote_yaml)
+        self.assertIn("proxy: DIRECT", remote_yaml)
+        self.assertIn("expected-status: 204", remote_yaml)
+        self.assertIn("interval: 60", remote_yaml)
+        self.assertIn("timeout: 2000", remote_yaml)
+        self.assertIn("max-failed-times: 2", remote_yaml)
+        self.assertNotIn("DOMAIN,vpn-sub-example.a.run.app,DIRECT", remote_yaml)
+        self.assertIn(
+            'proxy-groups:\n  - name: "Proxy"\n    type: select\n    proxies:\n      - "auto"\n    use:\n      - gcp-nodes\n\n  - name: "auto"\n    type: url-test\n    hidden: true\n    url: "https://www.gstatic.com/generate_204"\n    interval: 60\n    timeout: 2000\n    tolerance: 30\n    expected-status: 204\n    max-failed-times: 2\n    lazy: true\n    use:\n      - gcp-nodes\n\nrules:',
+            remote_yaml,
+        )
+        self.assertNotIn("proxy-providers:", offline_yaml)
+        with self.assertRaises(ValueError):
+            render_clash.render_all(
+                profile_template=profile_tmpl,
+                providers_template=providers_tmpl,
+                nodes=nodes,
+                providers_url="",
+                use_providers=True,
+            )
 
     def test_render_opt_in_failover_groups(self):
         profile_tmpl = (REPO_ROOT / "assets/clash-profile.template.yaml").read_text(encoding="utf-8")
@@ -647,13 +683,17 @@ class TestRepairIp(unittest.TestCase):
         self.assertIn("vpn-primary-ip-old", deleted_names)
         self.assertEqual(len(deleted_names), 2)
 
-        # Updated offline profile & persisted state reflect new IP and preserve HY2 port hopping
+        # Updated offline profile, uploaded remote profile & persisted state reflect new IP
         offline_text = self.offline_path.read_text(encoding="utf-8")
         self.assertIn("198.51.100.99", offline_text)
         self.assertNotIn("198.51.100.10", offline_text)
+        self.assertNotIn("proxy-providers:", offline_text)
         self.assertIn('ports: "20000-20049"', offline_text)
         self.assertIn("hop-interval: 30", offline_text)
         self.assertIn('up: "80 mbps"', offline_text)
+
+        remote_cp = [c for c in calls if c[:2] == ["storage", "cp"] and "vpn-test.yaml" in c[3]]
+        self.assertEqual(len(remote_cp), 1)
 
         updated_state = json.loads(self.state_path.read_text(encoding="utf-8"))
         self.assertEqual(updated_state["nodes"][0]["observed_ip"], "198.51.100.99")

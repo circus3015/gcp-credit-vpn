@@ -1,5 +1,5 @@
 # Mihomo >= 1.19 base profile (verified per core version on Clash Verge Rev / FlClash / Mihomo Party)
-# Rendered by assets/render_clash.py into both remote (proxy-providers) and offline (embedded proxies) profiles.
+# Rendered by assets/render_clash.py into self-contained remote/offline profiles (or opt-in proxy-providers).
 
 mixed-port: 7890
 allow-lan: false
@@ -101,9 +101,8 @@ __PROVIDERS_OR_PROXIES_BLOCK__
 __PROXY_GROUPS_BLOCK__
 
 rules:
-  # 1. Always bypass proxy for GCP VMs, subscription host, and domestic DoH endpoints
+  # 1. Always bypass proxy for GCP VMs and domestic DoH endpoints
 __VM_BYPASS_RULES__
-  - DOMAIN,__SUB_HOST__,DIRECT
   - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve
   - IP-CIDR,223.6.6.6/32,DIRECT,no-resolve
   - DOMAIN,doh.pub,DIRECT

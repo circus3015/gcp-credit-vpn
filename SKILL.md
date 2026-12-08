@@ -1,6 +1,6 @@
 ---
 name: gcp-credit-vpn
-description: Explicit-invocation only (/gcp-credit-vpn or $gcp-credit-vpn); do not auto-invoke. Guide any user through turning Google Cloud credits ($10/$40/$100/mo or $300 Free Trial) into a cost-guarded, ultra-resilient VLESS + Reality VPN (dual-region primary + backup on $40+, single-region on $10) with auto-probed UDP port-hopping Hysteria 2 on all nodes, CAKE/FQ anti-bufferbloat queuing, kernel TCP/UDP tuning, strict four-layer anti-overcharge safeguards, China split-routing, and cross-client Mihomo proxy-providers (single flat Proxy select group with 60s active failover) + offline YAML delivery.
+description: Explicit-invocation only (/gcp-credit-vpn or $gcp-credit-vpn); do not auto-invoke. Guide any user through turning Google Cloud credits ($10/$40/$100/mo or $300 Free Trial) into a cost-guarded, ultra-resilient VLESS + Reality VPN (dual-region primary + backup on $40+, single-region on $10) with auto-probed UDP port-hopping Hysteria 2 on all nodes, CAKE/FQ anti-bufferbloat queuing, kernel TCP/UDP tuning, strict four-layer anti-overcharge safeguards, China split-routing, and self-contained cross-client Mihomo subscription (single flat Proxy select group with 60s active failover, plus optional proxy-providers) + offline YAML delivery.
 user-invocable: true
 disable-model-invocation: true
 ---
@@ -89,7 +89,7 @@ No public GCP API exposes live promotional credit balances or expiration dates, 
 Before starting Steps 3–5, inform the user in 1 line:
 > 接下来会自动完成全部部署与连通性验收（约 **8–12 分钟**），期间无需操作。
 
-Print one progress line per stage (`[1/5]` … `[5/5]`). Persist `~/.config/gcp-credit-vpn/deploy-state.json` (`chmod 600`) immediately after project creation and update after each stage (`project_id`, `billing_account_id`, `currency`, `topology`, `nodes[]` with `role`/`vm_name`/`region`/`zone`/`static_ip_name`/`observed_ip`/`network_tier`/`limit_gib`/`rate_limit_mbps`/`state_object`/`vless_port`/`uuid`/`servername`/`public_key`/`short_id` and optional `hy2_port`/`hy2_hop_range`/`hy2_hop_interval`/`hy2_password`/`hy2_obfs_password`/`hy2_fingerprint`/`hy2_max_mbps`/`hy2_sni`, `bucket`, `sub_url`, `providers_url`, `guard_url`, `profile_file`, `offline_profile_file`, `credit_expire_date`, `budget_ids`, `enable_failover`, `completed_step`) so Day-2 IP repair via `scripts/repair_ip.py` requires no SSH.
+Print one progress line per stage (`[1/5]` … `[5/5]`). Persist `~/.config/gcp-credit-vpn/deploy-state.json` (`chmod 600`) immediately after project creation and update after each stage (`project_id`, `billing_account_id`, `currency`, `topology`, `nodes[]` with `role`/`vm_name`/`region`/`zone`/`static_ip_name`/`observed_ip`/`network_tier`/`limit_gib`/`rate_limit_mbps`/`state_object`/`vless_port`/`uuid`/`servername`/`public_key`/`short_id` and optional `hy2_port`/`hy2_hop_range`/`hy2_hop_interval`/`hy2_password`/`hy2_obfs_password`/`hy2_fingerprint`/`hy2_max_mbps`/`hy2_sni`, `bucket`, `sub_url`, `providers_url`, `guard_url`, `profile_file`, `offline_profile_file`, `credit_expire_date`, `budget_ids`, `enable_failover`, `use_providers`, `completed_step`) so Day-2 IP repair via `scripts/repair_ip.py` requires no SSH.
 
 ### `[1/5]` Isolated Project, APIs, Bucket (`soft-delete=0d`) & Least-Privilege SAs
 Generate random project/bucket suffixes via Python `secrets`. Enable required APIs:
@@ -195,9 +195,10 @@ Connect via IAP (`gcloud compute ssh ... --tunnel-through-iap`; on Windows write
 Follow [references/billing-guard-and-l2-l4.md](references/billing-guard-and-l2-l4.md) to execute:
 1. Generate a 256-bit `SUB_TOKEN` via Python (only written to a temporary `0600` `--env-vars-file`, deleted immediately after deploy; never on CLI flags).
 2. Deploy **`vpn-sub`** (`assets/cloudrun-sub/`, public `--allow-unauthenticated`, `vpn-sub-reader` SA holding **ONLY** `roles/storage.objectViewer` on `gs://$BUCKET`, `gen1`, `--max-instances=1`, `--memory=128Mi`, `STATE_OBJECTS=state-primary.json,state-backup.json` or `state.json`, `CACHE_TTL_SEC=60`).
-3. Verify whether `SUB_URL` (`https://<vpn-sub-host>`) is reachable via `DIRECT` from the user's real network:
-   - If reachable directly (preferred), render `proxy-providers` with `proxy: DIRECT`; otherwise document the independent fixed-entry fallback and always deliver the self-contained offline YAML containing all verified nodes.
-4. Render `providers.yaml`, remote base `${PROFILE_FILE}`, and offline backup `${OFFLINE_PROFILE_FILE}` (`chmod 600`) using **`assets/render_clash.py`** (renders a single visible `Proxy` `select` group with a hidden `auto` `url-test` entry first so Mihomo automatically picks the fastest node while keeping every individual node directly selectable in the same list; `--enable-failover` is available if explicit `Auto-Failover` / `Manual-Select` groups are desired), and upload `providers.yaml` and `${PROFILE_FILE}` to `gs://$BUCKET/`.
+3. Verify whether `SUB_URL` (`https://<vpn-sub-host>`) is reachable via `DIRECT` from the user's current network so you can report whether direct subscription fetching works there or requires an existing proxy / offline YAML bootstrap on restricted networks (such as residential ISPs blocking `*.a.run.app`).
+4. Render `providers.yaml`, remote `${PROFILE_FILE}`, and offline backup `${OFFLINE_PROFILE_FILE}` (`chmod 600`) using **`assets/render_clash.py`**, and upload `providers.yaml` and `${PROFILE_FILE}` to `gs://$BUCKET/`.
+   - **Default (self-contained `${PROFILE_FILE}`, strongly recommended)**: embeds `proxies:` directly inside `${PROFILE_FILE}` with a single visible `Proxy` (`select`) group and a hidden `auto` (`url-test`) selector, and does **not** force `DOMAIN,<SUB_HOST>,DIRECT`. Every device/network that downloads the subscription URL immediately gets all nodes and groups without a second-stage `providers.yaml` download or local provider cache, and subsequent subscription updates work both directly and via proxy fallback (with `Profile-Update-Interval: 1` and `ETag/304`).
+   - Optional flags: `--enable-failover` renders explicit `Auto-Failover` / `Manual-Select` groups; `--use-providers` renders `proxy-providers` (`gcp-nodes`) instead (only use when explicitly requested and `vpn-sub` is directly reachable on all target networks).
 5. Create L2 budgets (exact `NET_BUDGET_ID` + `GROSS_BUDGET_ID` in billing account currency), record both IDs in `deploy-state.json`, and deploy **private** **`vpn-guard`** (`assets/cloudrun-guard/`, `--no-allow-unauthenticated`, `vpn-guard-sa` holding **ONLY** project-scoped `roles/billing.projectManager`, configured with `EXPECTED_BILLING_ACCOUNT_ID`, `NET_BUDGET_ID`, `GROSS_BUDGET_ID`, `GUARD_INVOKER_SA`, `GUARD_AUDIENCE`, `CREDIT_EXPIRE_DATE`).
 6. Wire L2 Pub/Sub OIDC push (`roles/run.invoker` on `vpn-guard` for `vpn-guard-invoker`), L3 Cloud Scheduler daily OIDC check (after verifying 3-free-job quota), L4 Artifact Registry cleanup (`keepCount: 1`) + Cloud Logging `_Default` sink exclusion for `vpn-sub` request logs, and remove the legacy `roles/editor` binding from `${PROJ_NUM}-compute@developer.gserviceaccount.com` once both Cloud Run services are deployed (keeping `roles/run.builder` only).
 
@@ -222,7 +223,7 @@ Run cross-platform Python checks (`urllib.request` / `ssl`):
 
 ### User Delivery (Clear Summary + 3-Line Import Guide)
 Present clearly (never leak private keys in logs):
-- **Mihomo 订阅链接**（`https://<vpn-sub>/<SUB_TOKEN>/<PROFILE_FILE>`，内置 `proxy-providers` + 单分组 `Proxy`（含自动测速选最快节点的 `auto` 项及各独立节点），切勿公开分享；泄露需同时更换 `SUB_TOKEN` 与节点凭据）
+- **Mihomo 订阅链接**（`https://<vpn-sub>/<SUB_TOKEN>/<PROFILE_FILE>`，自包含全部节点 + 单分组 `Proxy`（含自动测速选最快节点的 `auto` 项及各独立节点），支持 `ETag/304` 与每小时更新，切勿公开分享；泄露需同时更换 `SUB_TOKEN` 与节点凭据）
 - **离线自包含备份 YAML**（`~/${OFFLINE_PROFILE_FILE}`，`0600` 权限，已内置验收通过的主/备节点，无代理设备可直接首次联网）
 - **架构与防护清单**：项目 ID、拓扑（单区/双区）、地区与 IP、预分月上限 `LIMIT_GIB` + `tc` 限速、L2 净/总预算自动解绑、L3 到期前 2 天自动解绑（与本地到期门禁）、实测客户端核心版本与直连验收状态。
 - **日常维护与彻底销毁**：
@@ -233,6 +234,6 @@ If no local Mihomo client was found, prepend 1 line:
 > 检测到本机尚未安装 Mihomo 客户端，推荐安装 **Clash Verge Rev**（macOS：`brew install --cask clash-verge-rev`；Windows：`winget install --id ClashVergeRev.ClashVergeRev -e`；[GitHub Releases](https://github.com/clash-verge-rev/clash-verge-rev/releases)）或 Android **FlClash**，如需我帮你装请回“帮我装”。
 
 Finish with this **3-line** import guide:
-> 1. 打开 Clash Verge Rev / FlClash / Mihomo Party -> **订阅** -> 粘贴订阅链接导入（内置 `proxy-providers` 跨客户端自动同步节点）。
-> 2. 若新设备尚无代理或直连拉取失败，先导入本地离线文件 `${OFFLINE_PROFILE_FILE}` 联网，再导入订阅链接。
+> 1. 打开 **Clash Verge Rev**（需 Mihomo `>= 1.19` 内核，勿用已归档旧版 Clash Verge）/ **FlClash** / **Mihomo Party** -> **订阅** -> 粘贴以 `${PROFILE_FILE}` 结尾的订阅链接导入（切勿误填 `providers.yaml`）。
+> 2. 若其他设备或家庭宽带直连 `*.a.run.app` 失败，可先开启已有代理再导入，或先导入离线文件 `${OFFLINE_PROFILE_FILE}` 联网后再导入/更新订阅链接。
 > 3. 保持默认 `Proxy -> auto`（自动选最快节点）验证 Google（代理）与百度（直连）；需要指定线路时直接在 `Proxy` 中点选对应节点即可，切勿分享链接。

@@ -3,9 +3,9 @@
 
 Reads ~/.config/gcp-credit-vpn/deploy-state.json, reserves a fresh STANDARD
 static IP before swapping, verifies end-to-end proxy reachability from the
-user's direct network, updates GCS providers.yaml (with generation precondition)
-and local offline YAML, releases the old IP (zero unattached IPv4 billing), and
-rolls back automatically if all candidates fail.
+user's direct network, updates GCS profile & providers.yaml (with generation
+precondition) and local offline YAML, releases the old IP (zero unattached IPv4
+billing), and rolls back automatically if all candidates fail.
 
 Uses Python 3 stdlib + gcloud CLI only (macOS, Linux, and Windows compatible).
 """
@@ -364,8 +364,10 @@ def repair_node_ip(
     bucket = state["bucket"]
     profile_file = state["profile_file"]
     offline_file = pathlib.Path(state["offline_profile_file"]).expanduser()
-    providers_url = derive_providers_url(state)
+    providers_url = derive_providers_url(state) if (state.get("providers_url") or state.get("sub_url")) else ""
     enable_failover = bool(state.get("enable_failover", False))
+    use_providers = bool(state.get("use_providers", False))
+    provider_proxy = str(state.get("provider_proxy", "DIRECT"))
 
     region = target["region"]
     zone = target["zone"]
@@ -522,7 +524,9 @@ def repair_node_ip(
             providers_template=providers_tmpl,
             nodes=clash_nodes,
             providers_url=providers_url,
+            provider_proxy=provider_proxy,
             enable_failover=enable_failover,
+            use_providers=use_providers,
         )
 
         with tempfile.TemporaryDirectory() as td:

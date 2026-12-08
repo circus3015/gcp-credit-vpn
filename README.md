@@ -9,7 +9,7 @@
 - **防封与极致性能（$0 额外成本）**：内置直连质量探测脚本按**丢包 + 中位/P95 延迟 + 抖动**实测香港 / 东京 / 台湾 / 新加坡 / 首尔选最优主区，多样本洁净 IP 验收后再转静态 IP；服务端采用 **CAKE/FQ 抗 Bufferbloat 队列**（无每分钟队列重置）+ 完整 Linux BBR/TCP/UDP 内核与 systemd 抗 OOM 加固；自动探测 UDP 在**主/备全节点**部署端口跳跃 Hysteria 2（保守 Brutal 抗晚高峰丢包），`$40+` 档形成「亚太主力 + 美西免费热备 × TCP/UDP」4 路冗余，并支持 AI 一键蓝绿换 IP。
 - **不超赠金（防扣卡）**：默认 Standard 网络白嫖每月 `200 GiB` 免费出站，部署前先算账准入，配套四层熔断（VM 开机门禁 + 60 秒硬停、净/总预算自动解绑、到期前自动解绑、关闭 GCS 软删除与日志瘦身）。
 - **云端安全隔离**：独立 GCP 项目，全程无静态私钥，公开订阅与私有解绑服务权限分离；禁用公网 SSH（仅走 IAP）、开启 Shielded VM 与自动安全更新，代理层封死私网、GCP 元数据（防 SSRF）与 BT。
-- **开箱即用**：交付 Mihomo 订阅链接（兼容 Clash Verge Rev / FlClash / Mihomo Party，单分组 `Proxy` 内置 `auto` 60 秒活跃故障切换、`unified-delay`、`tcp-concurrent` 与抗休眠保活）和离线备份 YAML，国内网站与网盘自动直连，且默认不干扰用户的全局扩展脚本与企业/局域网分流 DNS。
+- **开箱即用**：交付自包含 Mihomo 订阅链接（兼容 Clash Verge Rev / FlClash / Mihomo Party，无需本地 `proxy-providers` 缓存即可跨设备/跨网络一键导入；单分组 `Proxy` 内置 `auto` 60 秒活跃故障切换、`unified-delay`、`tcp-concurrent` 与抗休眠保活，支持 `ETag/304` 与每小时更新）和离线备份 YAML，国内网站与网盘自动直连，且默认不干扰用户的全局扩展脚本与企业/局域网分流 DNS。
 
 ## 使用方法
 

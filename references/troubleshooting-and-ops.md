@@ -119,6 +119,11 @@ The script automatically detects whether `gcloud` needs a local proxy, reserves 
 ### 8. Updating pinned Xray or Hysteria 2 version
 Check latest stable releases (`XTLS/Xray-core`, `XTLS/Xray-install` commit SHA, `apernet/hysteria`), verify changelogs for breaking Reality/CLI/TLS changes, update the pinned versions, and test `xray run -test` before restarting.
 
+### 9. Importing the subscription URL on another device shows no proxy groups or empty nodes
+- **Check the imported URL**: Ensure you pasted the profile URL ending with `<PROFILE_FILE>` (e.g. `gcp-vpn.yaml`), **not** `providers.yaml` (`providers.yaml` contains `proxies:` only and defines zero `proxy-groups`).
+- **Check the client core version**: The profile requires **Mihomo `>= 1.19`** (e.g., **Clash Verge Rev**, **FlClash**, or **Mihomo Party**). The legacy archived Clash Verge / Clash Premium core will fail profile validation.
+- **Check `*.a.run.app` reachability / re-render self-contained profile**: Residential ISPs often reset TLS (`tls handshake eof`) to `*.a.run.app`. Profiles rendered by the current `assets/render_clash.py` embed all nodes directly inside `<PROFILE_FILE>` without `DOMAIN,<SUB_HOST>,DIRECT`, so you can import/update the URL through an existing proxy or after loading the offline backup YAML. If an older deployment used `--use-providers` (`proxy: DIRECT` + `DOMAIN,<SUB_HOST>,DIRECT`), re-render without `--use-providers` and re-upload `<PROFILE_FILE>` to `gs://$BUCKET/`.
+
 ---
 
 ## Day-2 Routine Operations

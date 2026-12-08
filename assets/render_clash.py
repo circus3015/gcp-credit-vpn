@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render Mihomo base profile, proxy-providers node list, and offline backup YAML.
+"""Render Mihomo base profile (self-contained by default, or opt-in proxy-providers), providers list, and offline YAML.
 
 Supports single-region ($10/mo) and dual-region ($40+/mo) topologies, plus an
 optional single-UDP-port Hysteria 2 node on the primary VM. Uses Python 3
@@ -217,19 +217,53 @@ def replace_exact_once(template: str, token: str, value: str) -> str:
     return template.replace(token, value, 1)
 
 
+def _render_profile(
+    profile_template: str,
+    vm_bypass: str,
+    proxies_block: str,
+    nodes: list[dict],
+    is_remote: bool,
+    enable_failover: bool,
+    providers_url: str = "",
+    provider_interval: int = 3600,
+    provider_proxy: str = "DIRECT",
+    health_interval: int = 60,
+) -> str:
+    """Render a full Mihomo profile in either self-contained or proxy-providers mode."""
+    body_block = (
+        render_remote_providers_section(
+            providers_url=providers_url,
+            interval=provider_interval,
+            provider_proxy=provider_proxy,
+            health_check_interval=health_interval,
+        )
+        if is_remote
+        else f"proxies:\n{proxies_block}"
+    )
+    rendered = replace_exact_once(profile_template, "__VM_BYPASS_RULES__", vm_bypass)
+    rendered = replace_exact_once(rendered, "__PROVIDERS_OR_PROXIES_BLOCK__", body_block)
+    return replace_exact_once(
+        rendered,
+        "__PROXY_GROUPS_BLOCK__",
+        render_proxy_groups_section(nodes=nodes, is_remote=is_remote, enable_failover=enable_failover),
+    )
+
+
 def render_all(
     profile_template: str,
     providers_template: str,
     nodes: list[dict],
-    providers_url: str,
+    providers_url: str = "",
     provider_interval: int = 3600,
     provider_proxy: str = "DIRECT",
     enable_failover: bool = False,
+    use_providers: bool = False,
 ) -> tuple[str, str, str]:
     """Return (providers_yaml, remote_profile_yaml, offline_profile_yaml)."""
-    sub_host = urllib.parse.urlsplit(providers_url).hostname or ""
-    if not sub_host:
-        raise ValueError(f"cannot extract hostname from providers_url: {providers_url}")
+    if use_providers:
+        sub_host = urllib.parse.urlsplit(providers_url).hostname or ""
+        if not sub_host:
+            raise ValueError(f"cannot extract hostname from providers_url: {providers_url}")
 
     proxies_block = render_proxies_yaml_lines(nodes)
     vm_bypass = render_vm_bypass_rules(nodes)
@@ -238,34 +272,24 @@ def render_all(
         providers_template, "__PROVIDERS_PROXIES_BLOCK__", proxies_block
     )
 
-    health_interval = 60
-    remote_profile = replace_exact_once(profile_template, "__SUB_HOST__", sub_host)
-    remote_profile = replace_exact_once(remote_profile, "__VM_BYPASS_RULES__", vm_bypass)
-    remote_profile = replace_exact_once(
-        remote_profile,
-        "__PROVIDERS_OR_PROXIES_BLOCK__",
-        render_remote_providers_section(
-            providers_url=providers_url,
-            interval=provider_interval,
-            provider_proxy=provider_proxy,
-            health_check_interval=health_interval,
-        ),
+    remote_profile = _render_profile(
+        profile_template=profile_template,
+        vm_bypass=vm_bypass,
+        proxies_block=proxies_block,
+        nodes=nodes,
+        is_remote=use_providers,
+        enable_failover=enable_failover,
+        providers_url=providers_url,
+        provider_interval=provider_interval,
+        provider_proxy=provider_proxy,
     )
-    remote_profile = replace_exact_once(
-        remote_profile,
-        "__PROXY_GROUPS_BLOCK__",
-        render_proxy_groups_section(nodes=nodes, is_remote=True, enable_failover=enable_failover),
-    )
-
-    offline_profile = replace_exact_once(profile_template, "__SUB_HOST__", sub_host)
-    offline_profile = replace_exact_once(offline_profile, "__VM_BYPASS_RULES__", vm_bypass)
-    offline_profile = replace_exact_once(
-        offline_profile, "__PROVIDERS_OR_PROXIES_BLOCK__", f"proxies:\n{proxies_block}"
-    )
-    offline_profile = replace_exact_once(
-        offline_profile,
-        "__PROXY_GROUPS_BLOCK__",
-        render_proxy_groups_section(nodes=nodes, is_remote=False, enable_failover=enable_failover),
+    offline_profile = _render_profile(
+        profile_template=profile_template,
+        vm_bypass=vm_bypass,
+        proxies_block=proxies_block,
+        nodes=nodes,
+        is_remote=False,
+        enable_failover=enable_failover,
     )
 
     return providers_yaml, remote_profile, offline_profile
@@ -273,7 +297,7 @@ def render_all(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Render Mihomo profiles from node manifest JSON")
-    parser.add_argument("--manifest", required=True, help="JSON file with nodes and providers_url")
+    parser.add_argument("--manifest", required=True, help="JSON file with nodes and optional providers_url")
     parser.add_argument("--profile-template", required=True)
     parser.add_argument("--providers-template", required=True)
     parser.add_argument("--out-providers", required=True)
@@ -284,6 +308,11 @@ def main() -> int:
         action="store_true",
         help="Render Auto-Failover + Manual-Select groups instead of the single Proxy select group",
     )
+    parser.add_argument(
+        "--use-providers",
+        action="store_true",
+        help="Render remote profile with proxy-providers instead of self-contained embedded proxies",
+    )
     args = parser.parse_args()
 
     manifest = json.loads(pathlib.Path(args.manifest).read_text(encoding="utf-8"))
@@ -291,15 +320,17 @@ def main() -> int:
     providers_tmpl = pathlib.Path(args.providers_template).read_text(encoding="utf-8")
 
     enable_failover = bool(args.enable_failover or manifest.get("enable_failover", False))
+    use_providers = bool(args.use_providers or manifest.get("use_providers", False))
 
     providers_yaml, remote_yaml, offline_yaml = render_all(
         profile_template=profile_tmpl,
         providers_template=providers_tmpl,
         nodes=manifest["nodes"],
-        providers_url=manifest["providers_url"],
+        providers_url=str(manifest.get("providers_url", "")),
         provider_interval=int(manifest.get("provider_interval", 3600)),
         provider_proxy=str(manifest.get("provider_proxy", "DIRECT")),
         enable_failover=enable_failover,
+        use_providers=use_providers,
     )
 
     pathlib.Path(args.out_providers).write_text(providers_yaml, encoding="utf-8", newline="\n")
