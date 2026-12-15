@@ -1,6 +1,6 @@
 interface:
   display_name: "gcp-credit-vpn"
-  short_description: "Turn Google Cloud credits into a resilient, cost-guarded VLESS+Reality & HY2 VPN with four-layer billing safeguards"
+  short_description: "Turn Google Cloud credits into a resilient, cost-guarded VLESS+Reality VPN with four-layer billing safeguards"
   default_prompt: "Use $gcp-credit-vpn to set up a cost-guarded, resilient Google Cloud VLESS+Reality VPN with strict anti-overcharge safeguards and self-contained Mihomo subscription delivery."
 
 policy:

@@ -89,9 +89,15 @@ The script automatically detects whether `gcloud` needs a local proxy, reserves 
 - **Root cause**: Xray v26.9.8+ requires `X25519MLKEM768` in REALITY ClientHello with modern TLS 1.3 targets. Mihomo defaults `support-x25519mlkem768` to `false`, and plain `vless://` URIs do not carry this option.
 - **Fix**: Verify the exact **app version + Mihomo core version** (e.g. Mihomo v1.19.33+ / Clash Verge Rev / FlClash / Mihomo Party) and keep `support-x25519mlkem768: true` inside `reality-opts` with `short-id` quoted as a string.
 
-### 2. Hysteria 2 port-hopping / Brutal fails cert validation or degrades TCP latency on `e2-micro`
-- **Root cause**: (a) Self-signed cert fingerprint mismatch (`fingerprint` must match the lowercase SHA-256 of `/etc/hysteria/cert.pem`, keeping `skip-cert-verify: false`), (b) `/etc/nftables.d/hysteria-porthop.conf` failed to load (check `sudo /usr/sbin/nft list table inet hysteria_porthop`) or UDP hop range is blocked by the user's network, or (c) `e2-micro` has 0.25 sustained vCPU so overly high Brutal `bandwidth` can saturate CPU and starve concurrent TCP flows.
-- **Fix**: Keep Hysteria 2 Brutal capped conservatively (`min(int(RATE_LIMIT_MBPS * 0.8), 100) mbps` on both server and client), verify both valid and invalid `fingerprint` behavior, ensure `UDP_PORTS` in `/etc/xray-traffic-guard/config.env` covers both `<HY2_PORT>` and `20000-20049`, and disable `hysteria-server` if evening-peak TCP TTFB degrades noticeably or UDP is blocked locally.
+### 2. Google Cloud DoS / "abnormal outbound activity" rate-limit alert (or Hysteria 2 issues)
+- **Symptom**: Google Cloud Trust & Safety sends a warning (`似乎正在进行拒绝服务 (DoS) 攻击` / `因出站活动异常导致我们针对受影响的资源设置了出站带宽速率限制`), throttles egress, or stops the VM.
+- **Root cause**: Running **Hysteria 2 with Brutal CC (`ignoreClientBandwidth: false`) + Salamander obfuscation + UDP port hopping (`20000-20049`)**. On lossy cross-border links, Brutal CC amplifies outbound UDP send rates instead of backing off, producing high-PPS random-payload UDP bursts across rotating source ports that GCP's automated DoS detector flags as an outbound UDP flood attack.
+- **Fix (disable Hysteria 2 and keep TCP 443 VLESS + Reality)**:
+  1. Delete the UDP firewall rule: `gcloud compute firewall-rules delete allow-vpn-hy2 --project=<PROJECT_ID> --quiet`.
+  2. On every VM (via IAP SSH), disable `hysteria-server`, remove `/etc/nftables.d/hysteria-porthop.conf` and the `inet hysteria_porthop` nftables table, update `/etc/xray-traffic-guard/config.env` (`UDP_PORTS=` and `PROXY_SERVICES=xray`), and run `sudo /usr/local/sbin/xray-traffic-guard.py --status`.
+  3. Confirm no unauthorized logins (`last -n 10`) or unexpected outbound processes (`sudo ss -tunlp`), ensure `/usr/local/etc/xray/config.json` blocks TCP 25 and UDP reflection ports (`17,19,111,123,137-138,161,389,1900,5353,11211`), and re-render/upload `providers.yaml` and `<PROFILE_FILE>` to GCS without HY2 nodes.
+  4. If GCP stopped or rate-limited the VM, start the VM (if permitted) and submit a brief appeal in GCP Console / Trust & Safety email explaining it was a personal VPN misconfigured with UDP Brutal congestion control, which has now been permanently disabled (TCP 443 only).
+- **If a user still explicitly opts into Hysteria 2**: Enforce `ignoreClientBandwidth: true` (BBR, never Brutal), use a single UDP port (no port hopping), omit client `up`/`down` Brutal rates, keep `fingerprint` pinned to `/etc/hysteria/cert.pem`'s lowercase SHA-256 (`skip-cert-verify: false`), and keep HY2 manual-only (excluded from `auto`).
 
 ### 3. Debian 12 `sysctl` / `swapon` / `tc` / `nft` / `conntrack` PATH & Python 3.11 quirks
 - Non-root SSH sessions on Debian 12 omit `/usr/sbin` from `PATH`; invoke via `sudo /usr/sbin/...`.

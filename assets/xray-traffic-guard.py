@@ -468,7 +468,7 @@ def ensure_tc_rate_limit(iface: str, rate_limit_mbps: int) -> bool:
         return True
 
     # Prefer CAKE: exact bandwidth cap + CoDel AQM + per-flow fair queuing + ACK filtering
-    # (prevents Brutal UDP / bulk downloads from starving interactive TLS/TCP handshakes).
+    # (prevents bulk downloads from starving interactive TLS/TCP handshakes).
     cake_res = subprocess.run(
         [
             tc,

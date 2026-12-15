@@ -1,5 +1,7 @@
-# Hysteria 2 server config (paired with nftables UDP port hopping; deployable on primary & backup VMs)
-# Render port, auth password, obfs password, and conservative bandwidth cap via Python during deployment.
+# Hysteria 2 server config (STRICTLY OPT-IN on GCP — disabled by default to avoid GCP DoS false positives).
+# GCP's automated abuse detector flags Brutal CC + UDP port hopping as an outbound UDP flood attack.
+# Always enforce ignoreClientBandwidth: true (congestion-responsive BBR), a single UDP port (no port hopping),
+# and a conservative bandwidth cap when explicitly enabled.
 
 listen: :__HY2_PORT__
 
@@ -20,8 +22,9 @@ bandwidth:
   up: __HY2_MAX_MBPS__ mbps
   down: __HY2_MAX_MBPS__ mbps
 
-# Allow Brutal congestion control up to the conservative server bandwidth cap above.
-ignoreClientBandwidth: false
+# Force congestion-responsive BBR instead of Brutal CC so packet loss backs off
+# instead of amplifying outbound UDP bursts (prevents GCP Trust & Safety DoS alerts).
+ignoreClientBandwidth: true
 
 # Tuned QUIC receive windows & PMTUD for high-RTT/lossy links on 1 GB RAM e2-micro
 quic:

@@ -401,10 +401,11 @@ class TestRenderClash(unittest.TestCase):
         self.assertIn('short-id: "00001234e5678900"', providers_yaml)
         self.assertIn("support-x25519mlkem768: true", providers_yaml)
         self.assertIn("skip-cert-verify: false", providers_yaml)
-        self.assertIn('ports: "20000-20049"', providers_yaml)
-        self.assertIn("hop-interval: 30", providers_yaml)
-        self.assertIn('up: "80 mbps"', providers_yaml)
-        self.assertIn('down: "80 mbps"', providers_yaml)
+        # Never emit Brutal CC rates or UDP port hopping on GCP (prevents UDP flood DoS false positives)
+        self.assertNotIn("ports:", providers_yaml)
+        self.assertNotIn("hop-interval:", providers_yaml)
+        self.assertNotIn("up:", providers_yaml)
+        self.assertNotIn("down:", providers_yaml)
         self.assertIn(f'fingerprint: "{"a" * 64}"', providers_yaml)
 
         self.assertIn("tfo: true", providers_yaml)
@@ -429,7 +430,7 @@ class TestRenderClash(unittest.TestCase):
         self.assertNotIn("Manual-Select", remote_yaml)
         self.assertNotIn("type: fallback", remote_yaml)
         expected_self_contained_groups = (
-            'proxy-groups:\n  - name: "Proxy"\n    type: select\n    proxies:\n      - "auto"\n      - "GCP-Primary-Reality"\n      - "GCP-Primary-HY2"\n      - "GCP-Backup-US-Reality"\n      - REJECT\n\n  - name: "auto"\n    type: url-test\n    hidden: true\n    url: "https://www.gstatic.com/generate_204"\n    interval: 60\n    timeout: 2000\n    tolerance: 30\n    expected-status: 204\n    max-failed-times: 2\n    lazy: true\n    proxies:\n      - "GCP-Primary-Reality"\n      - "GCP-Primary-HY2"\n      - "GCP-Backup-US-Reality"'
+            'proxy-groups:\n  - name: "Proxy"\n    type: select\n    proxies:\n      - "auto"\n      - "GCP-Primary-Reality"\n      - "GCP-Primary-HY2"\n      - "GCP-Backup-US-Reality"\n      - REJECT\n\n  - name: "auto"\n    type: url-test\n    hidden: true\n    url: "https://www.gstatic.com/generate_204"\n    interval: 60\n    timeout: 2000\n    tolerance: 30\n    expected-status: 204\n    max-failed-times: 2\n    lazy: true\n    proxies:\n      - "GCP-Primary-Reality"\n      - "GCP-Backup-US-Reality"'
         )
         self.assertIn(f"{expected_self_contained_groups}\n\nrules:", remote_yaml)
         self.assertIn("GEOSITE,geolocation-!cn,Proxy", remote_yaml)
@@ -529,19 +530,27 @@ class TestRenderClash(unittest.TestCase):
         rules = xray_cfg["routing"]["rules"]
         blocked_ips = set()
         blocked_domains = set()
+        blocked_net_ports = []
         for rule in rules:
             if rule.get("outboundTag") == "block":
                 blocked_ips.update(rule.get("ip", []))
                 blocked_domains.update(rule.get("domain", []))
+                if rule.get("network") and rule.get("port"):
+                    blocked_net_ports.append((rule["network"], str(rule["port"])))
         for expected_ip in ("geoip:private", "100.64.0.0/10", "169.254.0.0/16", "::1/128", "fc00::/7", "fe80::/10"):
             self.assertIn(expected_ip, blocked_ips)
         for expected_dom in ("full:metadata", "full:metadata.google.internal", "domain:google.internal", "domain:internal"):
             self.assertIn(expected_dom, blocked_domains)
+        self.assertIn(("tcp", "25"), blocked_net_ports)
+        self.assertTrue(
+            any(net == "udp" and "1900" in ports and "11211" in ports for net, ports in blocked_net_ports),
+            f"expected UDP amplification ports blocked, got {blocked_net_ports}",
+        )
 
         hy2_text = (REPO_ROOT / "assets/hysteria2-config.template.yaml").read_text(encoding="utf-8")
-        self.assertIn("ignoreClientBandwidth: false", hy2_text)
-        porthop_text = (REPO_ROOT / "assets/hysteria-porthop.nft.template").read_text(encoding="utf-8")
-        self.assertIn("udp dport __HY2_HOP_START__-__HY2_HOP_END__ redirect to :__HY2_PORT__", porthop_text)
+        self.assertIn("ignoreClientBandwidth: true", hy2_text)
+        self.assertNotIn("ignoreClientBandwidth: false", hy2_text)
+        self.assertFalse((REPO_ROOT / "assets/hysteria-porthop.nft.template").exists())
         for needle in (
             "reject(100.64.0.0/10)",
             "reject(169.254.0.0/16)",
@@ -688,9 +697,9 @@ class TestRepairIp(unittest.TestCase):
         self.assertIn("198.51.100.99", offline_text)
         self.assertNotIn("198.51.100.10", offline_text)
         self.assertNotIn("proxy-providers:", offline_text)
-        self.assertIn('ports: "20000-20049"', offline_text)
-        self.assertIn("hop-interval: 30", offline_text)
-        self.assertIn('up: "80 mbps"', offline_text)
+        self.assertNotIn("ports:", offline_text)
+        self.assertNotIn("hop-interval:", offline_text)
+        self.assertNotIn("up:", offline_text)
 
         remote_cp = [c for c in calls if c[:2] == ["storage", "cp"] and "vpn-test.yaml" in c[3]]
         self.assertEqual(len(remote_cp), 1)

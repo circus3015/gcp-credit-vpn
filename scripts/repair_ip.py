@@ -83,18 +83,10 @@ def build_clash_nodes_from_state(state: dict) -> list[dict]:
                 "server": ip,
                 "port": int(node["hy2_port"]),
                 "password": node["hy2_password"],
-                "obfs_password": node["hy2_obfs_password"],
+                "obfs_password": node.get("hy2_obfs_password", ""),
                 "sni": node.get("hy2_sni", ip),
                 "fingerprint": node["hy2_fingerprint"],
             }
-            if node.get("hy2_hop_range"):
-                hy2_entry["ports"] = str(node["hy2_hop_range"])
-            if node.get("hy2_hop_interval"):
-                hy2_entry["hop_interval"] = int(node["hy2_hop_interval"])
-            if node.get("hy2_max_mbps"):
-                cap = f"{int(node['hy2_max_mbps'])} mbps"
-                hy2_entry["up"] = cap
-                hy2_entry["down"] = cap
             clash_nodes.append(hy2_entry)
     return clash_nodes
 

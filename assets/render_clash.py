@@ -2,7 +2,7 @@
 """Render Mihomo base profile (self-contained by default, or opt-in proxy-providers), providers list, and offline YAML.
 
 Supports single-region ($10/mo) and dual-region ($40+/mo) topologies, plus an
-optional single-UDP-port Hysteria 2 node on the primary VM. Uses Python 3
+optional opt-in single-UDP-port BBR Hysteria 2 node. Uses Python 3
 stdlib only so it works identically on macOS, Linux, and Windows.
 """
 import argparse
@@ -49,16 +49,17 @@ def render_node_block(node: dict) -> list[str]:
             "    type: hysteria2",
             f"    server: {server}",
             f"    port: {port}",
+            f"    password: {yaml_quote(node['password'])}",
         ]
-        if node.get("ports"):
-            lines.append(f"    ports: {yaml_quote(node['ports'])}")
-        if node.get("hop_interval"):
-            lines.append(f"    hop-interval: {int(node['hop_interval'])}")
+        if node.get("obfs_password"):
+            lines.extend(
+                [
+                    "    obfs: salamander",
+                    f"    obfs-password: {yaml_quote(node['obfs_password'])}",
+                ]
+            )
         lines.extend(
             [
-                f"    password: {yaml_quote(node['password'])}",
-                "    obfs: salamander",
-                f"    obfs-password: {yaml_quote(node['obfs_password'])}",
                 f"    sni: {node.get('sni', server)}",
                 "    skip-cert-verify: false",
                 f"    fingerprint: {yaml_quote(node['fingerprint'])}",
@@ -68,10 +69,6 @@ def render_node_block(node: dict) -> list[str]:
                 "      - h3",
             ]
         )
-        if node.get("up"):
-            lines.append(f"    up: {yaml_quote(node['up'])}")
-        if node.get("down"):
-            lines.append(f"    down: {yaml_quote(node['down'])}")
         return lines
 
     raise ValueError(f"unsupported node type: {node_type}")
@@ -152,6 +149,10 @@ def render_proxy_groups_section(
                 ]
             )
         node_names_lines = "\n".join(f"      - {yaml_quote(n['name'])}" for n in nodes)
+        # Keep opt-in Hysteria 2 UDP nodes manual-only in Proxy when TCP Reality nodes exist,
+        # so `auto` never silently routes 100% of traffic over UDP on GCP.
+        auto_nodes = [n for n in nodes if n.get("type") != "hysteria2"] or nodes
+        auto_names_lines = "\n".join(f"      - {yaml_quote(n['name'])}" for n in auto_nodes)
         return "\n".join(
             [
                 "proxy-groups:",
@@ -173,15 +174,19 @@ def render_proxy_groups_section(
                 "    max-failed-times: 2",
                 "    lazy: true",
                 "    proxies:",
-                node_names_lines,
+                auto_names_lines,
             ]
         )
 
     if is_remote:
-        source_block = "    use:\n      - gcp-nodes"
+        auto_source_block = "    use:\n      - gcp-nodes"
+        manual_source_block = auto_source_block
     else:
         node_names_lines = "\n".join(f"      - {yaml_quote(n['name'])}" for n in nodes)
-        source_block = f"    proxies:\n{node_names_lines}"
+        auto_nodes = [n for n in nodes if n.get("type") != "hysteria2"] or nodes
+        auto_names_lines = "\n".join(f"      - {yaml_quote(n['name'])}" for n in auto_nodes)
+        auto_source_block = f"    proxies:\n{auto_names_lines}"
+        manual_source_block = f"    proxies:\n{node_names_lines}"
 
     return "\n".join(
         [
@@ -201,11 +206,11 @@ def render_proxy_groups_section(
             "    expected-status: 204",
             "    max-failed-times: 2",
             "    lazy: true",
-            source_block,
+            auto_source_block,
             "",
             '  - name: "Manual-Select"',
             "    type: select",
-            source_block,
+            manual_source_block,
         ]
     )
 

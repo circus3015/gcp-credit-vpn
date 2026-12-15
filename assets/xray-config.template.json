@@ -111,6 +111,18 @@
           "bittorrent"
         ],
         "outboundTag": "block"
+      },
+      {
+        "type": "field",
+        "network": "tcp",
+        "port": "25",
+        "outboundTag": "block"
+      },
+      {
+        "type": "field",
+        "network": "udp",
+        "port": "17,19,111,123,137-138,161,389,1900,5353,11211",
+        "outboundTag": "block"
       }
     ]
   }
