@@ -13,8 +13,8 @@ All SSH commands below use `--tunnel-through-iap` because TCP 22 is restricted t
 gcloud projects delete <PROJECT_ID> --quiet
 
 # 2. Delete both billing-account budgets recorded in ~/.config/gcp-credit-vpn/deploy-state.json
-gcloud billing budgets delete <NET_BUDGET_ID> --billing-account=<BILLING_ACCOUNT_ID> --quiet
-gcloud billing budgets delete <GROSS_BUDGET_ID> --billing-account=<BILLING_ACCOUNT_ID> --quiet
+gcloud billing budgets delete <NET_BUDGET_ID> --billing-account=<BILLING_ACCOUNT_ID> --billing-project=<PROJECT_ID> --quiet
+gcloud billing budgets delete <GROSS_BUDGET_ID> --billing-account=<BILLING_ACCOUNT_ID> --billing-project=<PROJECT_ID> --quiet
 
 # 3. Remove local state file
 rm -f ~/.config/gcp-credit-vpn/deploy-state.json
@@ -34,21 +34,21 @@ Run the bundled stdlib helper to execute the Blue-Green IP swap below end-to-end
 # Repairs the primary node by default (use --role backup or --vm <VM_NAME> for other nodes)
 python3 scripts/repair_ip.py
 ```
-The script automatically detects whether `gcloud` needs a local proxy, reserves a fresh `STANDARD` Static IP before touching the VM, performs Blue-Green access-config swap on `STANDARD` tier, runs a multi-sample (5x) reachability/loss/latency check directly from your network (via isolated local Mihomo `generate_204` if installed, or direct TLS 1.3 handshake fallback, rejecting high-loss/degraded IPs), updates `providers.yaml` (with GCS `--if-generation-match`) and your local offline YAML, releases the old IP immediately (asserting zero unattached `RESERVED` IPs remain), and rolls back automatically if all attempts fail.
+The script automatically detects whether `gcloud` needs a local proxy, reserves a fresh static IP matching each node's configured `network_tier` (`STANDARD` by default, or `PREMIUM`), performs Blue-Green access-config swap on that same tier, runs a multi-sample (5x) reachability/loss/latency check directly from your network (via isolated local Mihomo `generate_204` if installed, or direct TLS 1.3 handshake fallback, rejecting high-loss/degraded IPs and flagging suspiciously low `< 5ms` RTT from host TUN interception), updates `providers.yaml` (with GCS `--if-generation-match`) and your local offline YAML, releases the old IP immediately (asserting zero unattached `RESERVED` IPs remain), and rolls back automatically if all attempts fail.
 
 ### Manual Step-by-Step Reference (for auditing or custom overrides)
 
 1. **Optional read-only cross-check via Globalping** (diagnostic only — never sends `SUB_TOKEN`, UUIDs, or credentials, and never triggers automated mutations):
    - Query `https://api.globalping.io/v1/measurements` with a lightweight `http` / TLS test toward `<VM_IP>:443` from `China` and an overseas control region to compare whether the issue is local-ISP-specific or regional. Treat missing probes / timeouts / rate limits as `unknown`.
-2. **Reserve a fresh `STANDARD` Static IP BEFORE touching the VM**:
+2. **Reserve a fresh static IP on the node's configured tier (`TIER=STANDARD` or `PREMIUM`) BEFORE touching the VM**:
    ```bash
    NEW_IP_NAME="${VM_NAME}-ip-$(date +%y%m%d%H%M)"
    gcloud compute addresses create "$NEW_IP_NAME" --project="$PROJ_ID" \
-     --region="$REGION" --network-tier=STANDARD --quiet
+     --region="$REGION" --network-tier="$TIER" --quiet
    NEW_IP=$(gcloud compute addresses describe "$NEW_IP_NAME" --project="$PROJ_ID" \
      --region="$REGION" --format='value(address)')
    ```
-3. **Swap the VM's access config explicitly on `STANDARD` tier** (never omit `--network-tier=STANDARD`, otherwise `gcloud` defaults to `PREMIUM`!):
+3. **Swap the VM's access config explicitly on `$TIER`** (never omit `--network-tier`, otherwise `gcloud` defaults to `PREMIUM`!):
    ```bash
    ACCESS_CONFIG_NAME=$(gcloud compute instances describe "$VM_NAME" --project="$PROJ_ID" \
      --zone="$ZONE" --format='value(networkInterfaces[0].accessConfigs[0].name)')
@@ -58,7 +58,7 @@ The script automatically detects whether `gcloud` needs a local proxy, reserves 
 
    gcloud compute instances add-access-config "$VM_NAME" --project="$PROJ_ID" \
      --zone="$ZONE" --access-config-name="$ACCESS_CONFIG_NAME" \
-     --address="$NEW_IP" --network-tier=STANDARD --quiet
+     --address="$NEW_IP" --network-tier="$TIER" --quiet
    ```
    *(Xray and Hysteria 2 bind `0.0.0.0`, so no SSH or service restart is required. Keep `<OLD_IP_NAME>` reserved briefly until step 4 passes so rollback is instant if `add-access-config` or verification fails.)*
 4. **Verify real end-to-end proxy auth on `$NEW_IP` from the user's network**:

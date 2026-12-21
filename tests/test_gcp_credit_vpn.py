@@ -784,6 +784,42 @@ class TestRepairIp(unittest.TestCase):
         self.assertFalse(ok_lat)
         self.assertIn("high median latency", detail_lat)
 
+    def test_blue_green_repair_preserves_premium_tier_and_rejects_invalid_tier(self):
+        self.state["nodes"][0]["network_tier"] = "PREMIUM"
+        self.state_path.write_text(json.dumps(self.state), encoding="utf-8")
+        calls = []
+
+        def fake_gcloud(args, env):
+            calls.append(args)
+            if args[:3] == ["compute", "instances", "describe"]:
+                return "External NAT"
+            if args[:3] == ["compute", "addresses", "describe"]:
+                return "198.51.100.77"
+            if args[:3] == ["storage", "objects", "describe"]:
+                return "7"
+            if args[:3] == ["compute", "addresses", "list"]:
+                return ""
+            return ""
+
+        with mock.patch.object(repair_ip, "detect_gcloud_env", return_value={}):
+            res = repair_ip.repair_node_ip(
+                state_path=self.state_path,
+                role="primary",
+                max_attempts=1,
+                run_gcloud_fn=fake_gcloud,
+                verify_fn=lambda ip, t, m: (True, "ok"),
+            )
+
+        self.assertEqual(res["network_tier"], "PREMIUM")
+        for cmd in calls:
+            if cmd[:3] in (["compute", "addresses", "create"], ["compute", "instances", "add-access-config"]):
+                self.assertIn("--network-tier=PREMIUM", cmd)
+
+        self.state["nodes"][0]["network_tier"] = "GOLD"
+        self.state_path.write_text(json.dumps(self.state), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            repair_ip.repair_node_ip(state_path=self.state_path, role="primary", dry_run=True)
+
 
 class TestProbeRegions(unittest.TestCase):
     def test_rank_regions_prefers_low_loss_and_low_latency(self):
@@ -808,6 +844,36 @@ class TestProbeRegions(unittest.TestCase):
         self.assertEqual(ranked[0]["loss_pct"], 0.0)
         self.assertEqual(ranked[1]["loss_pct"], 50.0)
         self.assertFalse(ranked[2]["reachable"])
+
+    def test_main_prints_cloud_run_filter_note_when_all_unreachable(self):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+
+        unreach = [
+            {
+                "region": "asia-east1",
+                "label": "Taiwan",
+                "ok": 0,
+                "samples": 6,
+                "loss_pct": 100.0,
+                "median_ms": None,
+                "p95_ms": None,
+                "jitter_ms": None,
+                "score": float("inf"),
+                "reachable": False,
+            }
+        ]
+        out_buf, err_buf = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.object(probe_regions, "rank_regions", return_value=unreach),
+            mock.patch.object(sys, "argv", ["probe_regions.py", "--asia-only"]),
+            redirect_stdout(out_buf),
+            redirect_stderr(err_buf),
+        ):
+            rc = probe_regions.main()
+        self.assertEqual(rc, 0)
+        self.assertIn("UNREACH", out_buf.getvalue())
+        self.assertIn("*.a.run.app", err_buf.getvalue())
 
 
 if __name__ == "__main__":

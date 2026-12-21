@@ -164,6 +164,12 @@ def main() -> int:
         jit = f"{r['jitter_ms']:.1f}" if r["jitter_ms"] is not None else "-"
         scr = f"{r['score']:.1f}" if not math.isinf(r["score"]) else "UNREACH"
         print(f"{r['region']:<18} {r['label']:<18} {r['loss_pct']:>6.1f}% {med:>9} {p95:>9} {jit:>8} {scr:>8}")
+    if ranked and all(not r["reachable"] for r in ranked):
+        print(
+            "\nNote: all *.a.run.app probes failed. This may mean your ISP filters Cloud Run hostnames "
+            "rather than Compute Engine VMs; test ephemeral VM IPs on TCP 443 directly before deciding.",
+            file=sys.stderr,
+        )
     return 0
 
 

@@ -36,12 +36,13 @@ First check `~/.config/gcp-credit-vpn/deploy-state.json`:
 
 No public GCP API exposes live promotional credit balances or expiration dates, so prompt the user in **3 lines**:
 
-> 1. 打开 [Developer Benefits](https://me.developers.google.com/benefits) 领取赠金并绑定结算账号，再到 [GCP 结算 -> 赠金](https://console.cloud.google.com/billing) 确认状态为 **可用（Active）** 且覆盖 Compute/Network（`$300` 试用金切勿点“升级付费账号”）。
+> 1. 打开 [Developer Benefits](https://me.developers.google.com/benefits) 领取赠金、绑定结算账号并勾选 **“始终使用此结算账号”**（避免次月漏发），再到 [GCP 结算 -> 赠金](https://console.cloud.google.com/billing) 确认状态为 **可用（Active）** 且覆盖 Compute/Network（`$300` 试用金切勿点“升级付费账号”）。
 > 2. 直接发一张**赠金页截图**（我来读金额和到期日），或回复：`金额 + 到期日`（例如 `$40/月，2027-05-01到期`）。
 > 3. 如果只知道套餐名（如 Google AI Pro / Ultra），回复套餐名即可。
 
 - Official Google Developer Program plan reference (confirm actual amount & expiry from the billing page; never guess expiration dates):
-  - `Google AI Pro` -> **`$10/月`**；`Google AI Ultra (20TB)` -> **`$40/月`**；`Google AI Ultra (30TB)` -> **`$100/月`**；`GCP 免费试用` -> **`$300`（90 天）**。
+  - `Google AI Pro` -> **`$10/月`**；`Google AI Ultra 5x` -> **`$40/月`**；`Google AI Ultra 20x`（`$200/月` 订阅）-> **`$100/月`**；`GCP 免费试用` -> **`$300`（90 天）**。
+- When multiple active grants coexist (e.g., an expiring trial-upgrade grant alongside 12-month monthly grants), set `CREDIT_EXPIRE_DATE` to the latest active grant covering the monthly budget—not the earliest expiring grant—to avoid prematurely unlinking an actively funded project.
 
 ---
 
@@ -59,6 +60,7 @@ No public GCP API exposes live promotional credit balances or expiration dates, 
    - `gcloud billing projects list --billing-account="$BILLING_ACCOUNT_ID"` to detect sibling projects competing for Always Free `e2-micro`, the account-wide **200 GiB/mo** Standard Tier free egress, and the 3 free Cloud Scheduler jobs.
 4. **Live Asia Region Quality Probe (for `$40+` / `$300` tiers)**:
    - Run `python3 scripts/probe_regions.py --asia-only` (bypasses `HTTP(S)_PROXY` to measure direct reachability, loss %, median/p95 RTT, and jitter across `asia-east2` HK, `asia-northeast1` Tokyo, `asia-east1` Taiwan, `asia-southeast1` Singapore, and `asia-northeast3` Seoul) so the primary region is chosen empirically by lowest composite latency/jitter/loss score for the user's ISP instead of guessing.
+   - If all `*.a.run.app` probes return `UNREACH`, the local ISP may filter Cloud Run hostnames—benchmark ephemeral Compute Engine IPs on TCP 443 directly instead. For users primarily accessing region-restricted AI services (e.g. Gemini, ChatGPT, Claude), avoid locations such as `asia-east2` (Hong Kong) as the sole primary even if RTT is lowest.
 
 ### Cost Admission & Topology Matrix (Default: `Standard` Tier + `On-Demand`)
 
@@ -68,7 +70,7 @@ No public GCP API exposes live promotional credit balances or expiration dates, 
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
 | **`$10/mo`** (AI Pro) | **Single VM**: `us-west1` Standard *(refuse if Always Free VM is taken!)* | `~$3.72` *(free VM+disk)* | `180 GiB` *(40 GiB if shared egress)* | `50 Mbps` | **`8` USD eq.** | **`1` USD eq.** (auto-unlink) |
 | **`$40/mo`** | **Dual-Region Standard**: Fastest Asia (`asia-east2` HK / `asia-northeast1` JP / `asia-east1` TW) + `us-west1` Backup | `~$15.1–$16.6` *(unshared)* / `~$22–$23` *(0 free)* | **Unshared**: Primary `180` + Backup `60`<br>**Shared (0 free)**: Primary `80` + Backup `20` | `150 Mbps` / `80 Mbps` | **`36` USD eq.** | **`1` USD eq.** (auto-unlink) |
-| **`$100/mo`** | **Dual-Region Standard**: Fastest Asia + `us-west1` Backup | `~$15.1–$16.6` *(unshared)* / `~$22–$23` *(0 free)* | **Unshared**: Primary `500` + Backup `150`<br>**Shared (0 free)**: Primary `400` + Backup `100` | `200 Mbps` / `150 Mbps` | **`90` USD eq.** | **`1` USD eq.** (auto-unlink) |
+| **`$100/mo`** | **Dual-Region Standard** *(default)*: Fastest Asia + `us-west1` Backup<br>*(Optional **Premium** quality mode for low-volume users prioritizing peak-hour stability)* | `~$15.1–$16.6` *(unshared)* / `~$22–$23` *(0 free)* | **Standard**: Unshared `500 + 150` / Shared `400 + 100`<br>**Premium (opt-in)**: size so `fixed + egress × dest_rate + overshoot <= 90` *(e.g. at `$0.23/GiB`, keep total Premium ≤ `240–300 GiB`)* | `200 Mbps` / `150 Mbps` | **`90` USD eq.** | **`1` USD eq.** (auto-unlink) |
 | **`$300` Trial (90d)** | Size by remaining balance & remaining days (Dual-Region Standard if balance ≥ `$120` & ≥ 30d left) | Same as above | Sized so `(fixed + overage + 60s overshoot) × remaining_months < balance × 0.85` | `150 Mbps` | `85%` of remaining balance | Platform hard stop (un-upgraded) |
 
 - **Hard Admission Rules (never bypass)**:
@@ -171,7 +173,7 @@ Connect via IAP (`gcloud compute ssh ... --tunnel-through-iap`; on Windows write
    - Probe candidate non-CN enterprise TLS 1.3 + HTTP/2 targets from the VM's region (`curl -sI -o /dev/null --max-time 5 -w "code=%{http_code} ver=%{http_version} time=%{time_total}" --tlsv1.3 --http2 "https://$h/"`):
      - Require HTTP `200` (no redirect), HTTP/2 (`ver=2`), TLS 1.3 with X25519, exact SNI/cert match, low regional RTT, and **zero warnings** from `xray run -test`.
      - For dual-region deployments, pick **two distinct targets on different CDNs/upstream providers** for primary and backup.
-   - Generate per-VM `UUID`, `x25519` keypair, and 8-byte hex `SHORT_ID`; render `assets/xray-config.template.json` to `/usr/local/etc/xray/config.json` (`root:xray`, `0640`) and verify zero warnings with `sudo /usr/local/bin/xray run -test -config /usr/local/etc/xray/config.json`.
+   - Generate per-VM `UUID`, `x25519` keypair (match both `PublicKey:` and `Password (PublicKey):` from `xray x25519` and verify non-empty), and 8-byte hex `SHORT_ID`; render `assets/xray-config.template.json` to `/usr/local/etc/xray/config.json` (`root:xray`, `0640`) and verify zero warnings with `sudo /usr/local/bin/xray run -test -config /usr/local/etc/xray/config.json`.
 4. **Optional Opt-In Hysteria 2 (Disabled by Default — GCP DoS-Safe BBR Single-Port Mode Only)**:
    - Skip this step entirely unless the user explicitly requested Hysteria 2 after being warned of GCP's UDP-flood DoS false positives.
    - When explicitly requested: install pinned Hysteria 2 release binary running under a dedicated unprivileged `hysteria` user (with `CAP_NET_BIND_SERVICE` only, never `root` or `CAP_NET_ADMIN`), generate a self-signed ECDSA P-256 cert (`/etc/hysteria/cert.pem`, `/etc/hysteria/key.pem`, `0640` `root:hysteria`), compute its lowercase SHA-256 fingerprint (`openssl x509 -noout -fingerprint -sha256`), and render `assets/hysteria2-config.template.yaml` -> `/etc/hysteria/config.yaml` with a single UDP port, `ignoreClientBandwidth: true` (BBR congestion control, never Brutal), and `__HY2_MAX_MBPS__` = `min(int(RATE_LIMIT_MBPS * 0.5), 50)`.
@@ -185,8 +187,8 @@ Connect via IAP (`gcloud compute ssh ... --tunnel-through-iap`; on Windows write
    - Enable `xray-traffic-guard-boot.service`, `xray-traffic-guard.timer`, and proxy service(s); run `sudo /usr/local/sbin/xray-traffic-guard.py --status` and confirm `GCS Sync OK: True`, `applied=True` for `tc`, and `Capped: False`.
 6. **Direct User-Network Clean-IP Quality Acceptance -> Promote to Static IP**:
    - Test the VM's temporary IP from the user's real network (bypassing `HTTPS_PROXY` when not behind a forced host TUN): multi-sample (5x) TCP 443 -> TLS 1.3 SNI -> real VLESS Reality auth & `generate_204` via isolated local Mihomo if installed, rejecting IPs with >20% probe loss or severe latency degradation.
-   - If unreachable from the user's direct network while healthy on the VM itself, swap the temporary `STANDARD` IP (`delete-access-config` + `add-access-config --network-tier=STANDARD`) up to **3 attempts** (stop and report diagnostics if all 3 fail). If a host TUN prevents direct isolation, explicitly record `direct_verified=false` in the report.
-   - Once accepted, **promote the working ephemeral IP to a regional `STANDARD` Static IP** (`gcloud compute addresses create "$IP_NAME" --project="$PROJ_ID" --region="$REGION" --addresses="$VM_IP" --network-tier=STANDARD --quiet`) and verify zero unattached addresses exist.
+   - If unreachable from the user's direct network while healthy on the VM itself, swap the temporary IP on the node's chosen tier (`delete-access-config` + `add-access-config --network-tier="$TIER"`) up to **3 attempts** (stop and report diagnostics if all 3 fail). If a host TUN / fake-IP interface prevents direct isolation (e.g., route points to `utun` / `198.18.x.x` or cross-border TCP RTT `< 5 ms`), explicitly record `direct_verified=false` in the report.
+   - Once accepted, **promote the working ephemeral IP to a regional Static IP on the same tier** (`gcloud compute addresses create "$IP_NAME" --project="$PROJ_ID" --region="$REGION" --addresses="$VM_IP" --network-tier="$TIER" --quiet`) and verify zero unattached addresses exist.
 
 ---
 

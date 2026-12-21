@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Blue-Green IP repair helper for gcp-credit-vpn (Google Cloud auth only).
 
-Reads ~/.config/gcp-credit-vpn/deploy-state.json, reserves a fresh STANDARD
-static IP before swapping, verifies end-to-end proxy reachability from the
-user's direct network, updates GCS profile & providers.yaml (with generation
-precondition) and local offline YAML, releases the old IP (zero unattached IPv4
-billing), and rolls back automatically if all candidates fail.
+Reads ~/.config/gcp-credit-vpn/deploy-state.json, reserves a fresh static IP on
+each node's configured network tier (STANDARD or PREMIUM) before swapping,
+verifies end-to-end proxy reachability from the user's direct network, updates
+GCS profile & providers.yaml (with generation precondition) and local offline
+YAML, releases the old IP (zero unattached IPv4 billing), and rolls back
+automatically if all candidates fail.
 
 Uses Python 3 stdlib + gcloud CLI only (macOS, Linux, and Windows compatible).
 """
@@ -168,6 +169,13 @@ def evaluate_probe_samples(
     return True, summary
 
 
+def normalize_network_tier(raw_tier: str | None) -> str:
+    tier = str(raw_tier or "STANDARD").strip().upper()
+    if tier not in ("STANDARD", "PREMIUM"):
+        raise ValueError(f"unsupported network_tier: {raw_tier!r} (expected STANDARD or PREMIUM)")
+    return tier
+
+
 def verify_candidate_ip_direct(
     candidate_ip: str,
     node_state: dict,
@@ -281,6 +289,8 @@ def verify_candidate_ip_direct(
     ok, detail = evaluate_probe_samples(
         rtts_ms, samples, max_loss_pct=max_loss_pct, max_median_ms=max_median_ms
     )
+    if ok and statistics.median(rtts_ms) < 5.0:
+        detail = f"{detail} (suspiciously low RTT; host TUN/fake-IP may be intercepting direct probes)"
     return ok, f"TLS 1.3 handshake {detail}"
 
 
@@ -366,6 +376,7 @@ def repair_node_ip(
     vm = target["vm_name"]
     old_ip_name = target["static_ip_name"]
     old_ip = target["observed_ip"]
+    network_tier = normalize_network_tier(target.get("network_tier"))
 
     if dry_run:
         return {
@@ -374,6 +385,7 @@ def repair_node_ip(
             "vm_name": vm,
             "region": region,
             "zone": zone,
+            "network_tier": network_tier,
             "old_ip_name": old_ip_name,
             "old_ip": old_ip,
             "max_attempts": max_attempts,
@@ -422,7 +434,7 @@ def repair_node_ip(
                 f"--zone={zone}",
                 f"--access-config-name={access_cfg}",
                 f"--address={old_ip}",
-                "--network-tier=STANDARD",
+                f"--network-tier={network_tier}",
                 "--quiet",
             ],
             gcloud_env,
@@ -450,7 +462,7 @@ def repair_node_ip(
                     "compute", "addresses", "create", cand_name,
                     f"--project={proj_id}",
                     f"--region={region}",
-                    "--network-tier=STANDARD",
+                    f"--network-tier={network_tier}",
                     "--quiet",
                 ],
                 gcloud_env,
@@ -483,7 +495,7 @@ def repair_node_ip(
                     f"--zone={zone}",
                     f"--access-config-name={access_cfg}",
                     f"--address={cand_ip}",
-                    "--network-tier=STANDARD",
+                    f"--network-tier={network_tier}",
                     "--quiet",
                 ],
                 gcloud_env,
@@ -591,6 +603,7 @@ def repair_node_ip(
         "dry_run": False,
         "project_id": proj_id,
         "vm_name": vm,
+        "network_tier": network_tier,
         "old_ip": old_ip,
         "new_ip": chosen_ip,
         "new_ip_name": chosen_ip_name,

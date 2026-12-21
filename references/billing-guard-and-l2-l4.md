@@ -9,6 +9,7 @@ This reference holds the exact `gcloud` commands, IAM bindings, cost-admission r
 Before provisioning any VM or static IP:
 1. Verify current rates on `https://cloud.google.com/vpc/network-pricing` and `https://cloud.google.com/products/compute/pricing/general-purpose`:
    - **Standard Tier free egress**: **200 GiB/month** shared **per billing account across all regions** (`~$0.085/GiB` overage up to 10 TiB in `asia-east2`, `asia-northeast1`, `asia-east1`, `asia-southeast1`, and `us-west1`).
+   - **Premium Tier egress (optional on `$100/mo`+ or high-balance trials)**: **no** 200 GiB free allowance; verify destination-specific rates (e.g., `$0.23/GiB` to mainland China excl. Hong Kong for 0–1,024 GiB). Keep `us-west1` backup on `STANDARD` Always Free when using Premium on Asia node(s).
    - **Always Free `e2-micro` + 30 GB `pd-standard`**: **1 instance-month total across eligible US regions** (`us-west1`, `us-central1`, `us-east1`), shared per billing account.
    - **In-use External IPv4**: `$0.005/hour` (~`$3.72` per 31-day month). **Unattached static IPv4**: `$0.01/hour` — always delete unattached reservations promptly.
    - **31-day baseline fixed estimate (VM + IPv4, before disk/egress/ancillary SKUs)**:
@@ -106,6 +107,7 @@ gcloud run deploy vpn-sub \
   --cpu=1 \
   --quiet
 # Immediately delete $SUB_ENV_FILE via Python Path.unlink()
+# When updating env vars containing commas (e.g., STATE_OBJECTS), use --env-vars-file or a custom delimiter (^|^).
 
 SUB_URL=$(gcloud run services describe vpn-sub \
   --project="$PROJ_ID" --region="$PRIMARY_REGION" --format='value(status.url)')
@@ -132,8 +134,10 @@ gcloud iam service-accounts add-iam-policy-binding \
   --quiet
 
 # 2. Net-spend budget (include-all-credits, e.g. NET_BUDGET="1USD") -> Pub/Sub
+# Always pass --billing-project="$PROJ_ID" so gcloud never prompts to enable billingbudgets on an unrelated default project.
 NET_BUDGET_ID=$(gcloud billing budgets create \
   --billing-account="$BILLING_ACCOUNT_ID" \
+  --billing-project="$PROJ_ID" \
   --display-name="vpn-net-spend-guard" \
   --budget-amount="${NET_BUDGET}" \
   --credit-types-treatment=include-all-credits \
@@ -146,6 +150,7 @@ NET_BUDGET_ID=$(gcloud billing budgets create \
 # 3. Gross-spend budget (exclude-all-credits, e.g. GROSS_BUDGET="36USD")
 GROSS_BUDGET_ID=$(gcloud billing budgets create \
   --billing-account="$BILLING_ACCOUNT_ID" \
+  --billing-project="$PROJ_ID" \
   --display-name="vpn-gross-budget-${GROSS_BUDGET}" \
   --budget-amount="${GROSS_BUDGET}" \
   --credit-types-treatment=exclude-all-credits \
