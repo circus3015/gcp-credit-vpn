@@ -430,7 +430,7 @@ class TestRenderClash(unittest.TestCase):
         self.assertNotIn("Manual-Select", remote_yaml)
         self.assertNotIn("type: fallback", remote_yaml)
         expected_self_contained_groups = (
-            'proxy-groups:\n  - name: "Proxy"\n    type: select\n    proxies:\n      - "auto"\n      - "GCP-Primary-Reality"\n      - "GCP-Primary-HY2"\n      - "GCP-Backup-US-Reality"\n      - REJECT\n\n  - name: "auto"\n    type: url-test\n    url: "https://www.gstatic.com/generate_204"\n    interval: 60\n    timeout: 2000\n    tolerance: 30\n    expected-status: 204\n    max-failed-times: 2\n    lazy: true\n    proxies:\n      - "GCP-Primary-Reality"\n      - "GCP-Backup-US-Reality"'
+            'proxy-groups:\n  - name: "Proxy"\n    type: select\n    proxies:\n      - "auto"\n      - "GCP-Primary-Reality"\n      - "GCP-Primary-HY2"\n      - "GCP-Backup-US-Reality"\n      - REJECT\n\n  - name: "auto"\n    type: url-test\n    url: "https://www.gstatic.com/generate_204"\n    interval: 60\n    timeout: 3500\n    tolerance: 60\n    expected-status: 204\n    max-failed-times: 2\n    lazy: true\n    proxies:\n      - "GCP-Primary-Reality"\n      - "GCP-Backup-US-Reality"'
         )
         self.assertIn(f"{expected_self_contained_groups}\n\nrules:", remote_yaml)
         self.assertIn("GEOSITE,geolocation-!cn,Proxy", remote_yaml)
@@ -469,11 +469,11 @@ class TestRenderClash(unittest.TestCase):
         self.assertIn("proxy: DIRECT", remote_yaml)
         self.assertIn("expected-status: 204", remote_yaml)
         self.assertIn("interval: 60", remote_yaml)
-        self.assertIn("timeout: 2000", remote_yaml)
+        self.assertIn("timeout: 3500", remote_yaml)
         self.assertIn("max-failed-times: 2", remote_yaml)
         self.assertNotIn("DOMAIN,vpn-sub-example.a.run.app,DIRECT", remote_yaml)
         self.assertIn(
-            'proxy-groups:\n  - name: "Proxy"\n    type: select\n    proxies:\n      - "auto"\n    use:\n      - gcp-nodes\n\n  - name: "auto"\n    type: url-test\n    url: "https://www.gstatic.com/generate_204"\n    interval: 60\n    timeout: 2000\n    tolerance: 30\n    expected-status: 204\n    max-failed-times: 2\n    lazy: true\n    use:\n      - gcp-nodes\n\nrules:',
+            'proxy-groups:\n  - name: "Proxy"\n    type: select\n    proxies:\n      - "auto"\n    use:\n      - gcp-nodes\n\n  - name: "auto"\n    type: url-test\n    url: "https://www.gstatic.com/generate_204"\n    interval: 60\n    timeout: 3500\n    tolerance: 60\n    expected-status: 204\n    max-failed-times: 2\n    lazy: true\n    use:\n      - gcp-nodes\n\nrules:',
             remote_yaml,
         )
         self.assertNotIn("proxy-providers:", offline_yaml)
